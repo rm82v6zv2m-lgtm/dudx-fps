@@ -1,10 +1,10 @@
 use super::{
-    Overlay,
+    IS_DECK, Overlay,
     canvas::{Canvas, CanvasStyle},
     fps_display::FpsDisplay,
     frame_times::FrameTimes,
     game_window::GameWindow,
-    message_hook::MessageHook,
+    message_hook::{MessageHook, MouseEvent},
     movable_window::MovableWindow,
     placement::Placement,
     watermark::Watermark,
@@ -14,11 +14,13 @@ use std::{
     fs, iter,
     path::PathBuf,
     sync::{Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::*, System::SystemServices::MK_LBUTTON, UI::WindowsAndMessaging::*,
+    Foundation::*, Graphics::Gdi::InvalidateRect, System::SystemServices::MK_LBUTTON,
+    UI::WindowsAndMessaging::*,
 };
+use windows::core::w;
 
 /// Held by each test that makes a [`MessageHook`], because only one may live at a time.
 static MESSAGE_HOOK_LOCK: Mutex<()> = Mutex::new(());
@@ -38,7 +40,7 @@ fn assert_draws_within(style: &CanvasStyle, scale: f32, draw: impl FnOnce(&mut C
     canvas.redraw(draw);
     let width = canvas.size().x as usize;
     let rows: Vec<&[u32]> = canvas.pixels().chunks(width).collect();
-    let is_lit = |pixel: &u32| *pixel != 0;
+    let is_lit = |pixel: &u32| *pixel & 0x00FF_FFFF != 0;
     let is_drawn = |part: &[&[u32]]| part.iter().any(|row| row.iter().any(is_lit));
     let (upper, lower) = rows.split_at(rows.len() / 2);
     assert!(is_drawn(upper) && is_drawn(lower));
@@ -101,11 +103,38 @@ fn watermark_stays_visible_when_fps_toggles() {
     let mut overlay = Overlay::new(&game, folder.path()).unwrap();
     let is_visible = |window: &MovableWindow| unsafe { IsWindowVisible(window.handle()) }.as_bool();
     let watermark = (!cfg!(feature = "no-watermark")).then_some(true);
+    let start = Instant::now();
     for is_fps_hidden in [true, false, true, false] {
-        overlay.update_windows(&game, is_fps_hidden).unwrap();
+        overlay.update_windows(&game, is_fps_hidden, start).unwrap();
         assert_eq!(is_visible(&overlay.fps_window), !is_fps_hidden);
         assert_eq!(overlay.watermark_window.as_ref().map(is_visible), watermark);
     }
+    let end = start + Overlay::WATERMARK_TIME;
+    overlay.update_windows(&game, true, end).unwrap();
+    let is_watermark_visible = overlay.watermark_window.as_ref().map(is_visible);
+    assert_eq!(is_watermark_visible, watermark.map(|_| !IS_DECK));
+}
+
+#[test]
+fn request_to_paint_is_answered_once() {
+    let (flags, class) = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"));
+    let style = WS_POPUP | WS_VISIBLE;
+    let create = || unsafe {
+        CreateWindowExW(
+            flags, class, None, style, 0, 0, 1, 1, None, None, None, None,
+        )
+    };
+    let handle = create().unwrap();
+    let mut message = MSG::default();
+    let mut asks_to_paint = || {
+        let found = unsafe { PeekMessageW(&mut message, Some(handle), 0, 0, PM_NOREMOVE) };
+        found.as_bool() && message.message == WM_PAINT
+    };
+    let _ = unsafe { InvalidateRect(Some(handle), None, false) };
+    assert!(asks_to_paint());
+    assert!(MouseEvent::next(handle).is_none());
+    assert!(!asks_to_paint());
+    unsafe { DestroyWindow(handle) }.unwrap();
 }
 
 #[test]

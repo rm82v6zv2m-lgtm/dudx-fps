@@ -9,6 +9,8 @@ repository.workspace = true
 doctest = false
 
 [features]
+# For the Steam Deck: the draw thread sleeps while it waits.
+deck = []
 testing = ["p101-scene/testing"]
 
 [dependencies]

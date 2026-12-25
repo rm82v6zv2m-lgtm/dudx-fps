@@ -13,6 +13,9 @@ crate-type = ["cdylib"]
 [features]
 default = ["minimal-log"]
 minimal-log = ["p101-hooks/minimal-log"]
+# For the Steam Deck, where the game runs under Proton: an overlay that costs less and stays attached to the game,
+# and waits that save power.
+deck = ["p101-draw/deck"]
 no-watermark = []
 
 [dependencies]

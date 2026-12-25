@@ -28,7 +28,7 @@ impl DrawWorker {
     }
 
     fn present_extra_frame(&mut self) -> Result<(), DrawError> {
-        self.fence.wait()?;
+        self.fence.end_frame()?;
         self.present_on_time()?;
         present_counts::EXTRA.fetch_add(1, SeqCst);
         Ok(())

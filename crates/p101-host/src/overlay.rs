@@ -16,6 +16,7 @@ mod layered_window;
 mod message_hook;
 mod movable_window;
 mod placement;
+mod reattachment;
 #[cfg(test)]
 mod tests;
 mod watermark;
@@ -29,6 +30,7 @@ use movable_window::MovableWindow;
 use p101_draw::refresh_rate;
 use p101_hooks::{Game, Session, StopSignal};
 use placement::Placement;
+use reattachment::Reattachment;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -37,20 +39,29 @@ use std::{
 use watermark::Watermark;
 use windows::core::Result;
 
+/// Whether this build is for the Steam Deck. Under Proton each look at the game's picture and each new picture of a
+/// window cost far more than on Windows.
+const IS_DECK: bool = cfg!(feature = "deck");
+
 /// The two windows, which are shown while the game is in front. F9 hides the frame rates or shows them again, but
-/// never the watermark.
+/// never the watermark. On the Deck, which has its own display of the frame rate, they start hidden, and the watermark
+/// goes after a moment.
 pub struct Overlay {
     _message_hook: MessageHook,
     fps_window: MovableWindow,
     /// `None` in a build with the feature `no-watermark`.
     watermark_window: Option<MovableWindow>,
+    /// When the watermark goes on the Deck, once it has been shown.
+    watermark_end: Option<Instant>,
     fps_display: FpsDisplay,
 }
 
 impl Overlay {
-    const UPDATE_PERIOD: Duration = Duration::from_millis(15);
+    const UPDATE_PERIOD: Duration = Duration::from_millis(if IS_DECK { 50 } else { 15 });
     /// How long the windows stay hidden after an error. F9 does nothing in this time either.
     const PAUSE_AFTER_ERROR: Duration = Duration::from_secs(60);
+    /// How long the watermark is shown on the Deck.
+    const WATERMARK_TIME: Duration = Duration::from_secs(5);
 
     /// Starts the thread of the overlay. It makes the overlay when the game is in front for the first time, and anew
     /// after an error. The placement of each window is saved in this folder.
@@ -66,7 +77,7 @@ impl Overlay {
 
     fn run(stop: &StopSignal, folder: &Path) {
         let mut hotkey = Hotkey::default();
-        let mut is_fps_hidden = false;
+        let mut is_fps_hidden = IS_DECK;
         while stop.sleep(Self::UPDATE_PERIOD) {
             hotkey.is_pressed();
             let Some(game_window) = GameWindow::in_foreground() else {
@@ -96,6 +107,7 @@ impl Overlay {
             _message_hook: MessageHook::new(handles, game_window.handle),
             fps_window,
             watermark_window,
+            watermark_end: None,
             fps_display: FpsDisplay::default(),
         })
     }
@@ -109,27 +121,46 @@ impl Overlay {
         is_fps_hidden: &mut bool,
     ) -> Result<()> {
         FrameTracker::restart();
+        let mut reattachment = Reattachment::default();
         while stop.sleep(Self::UPDATE_PERIOD) {
             let is_key_pressed = hotkey.is_pressed();
             let Some(game_window) = GameWindow::in_foreground() else {
                 FrameTracker::restart();
-                self.fps_window.hide();
-                if let Some(window) = &mut self.watermark_window {
-                    window.hide();
-                }
+                self.hide_windows();
                 continue;
             };
             self.fps_display.update(FrameTracker::take_frame_times());
             *is_fps_hidden ^= is_key_pressed;
-            self.update_windows(&game_window, *is_fps_hidden)?;
+            if IS_DECK && reattachment.needs_hidden(&game_window, Instant::now()) {
+                self.hide_windows();
+                continue;
+            }
+            self.update_windows(&game_window, *is_fps_hidden, Instant::now())?;
         }
         Ok(())
     }
 
-    /// Shows the windows over the game, the frame rates only if F9 has not hidden them.
-    fn update_windows(&mut self, game_window: &GameWindow, is_fps_hidden: bool) -> Result<()> {
+    fn hide_windows(&mut self) {
+        self.fps_window.hide();
         if let Some(window) = &mut self.watermark_window {
-            window.update(game_window, Watermark::draw)?;
+            window.hide();
+        }
+    }
+
+    /// Shows the windows over the game, the frame rates only if F9 has not hidden them.
+    fn update_windows(
+        &mut self,
+        game_window: &GameWindow,
+        is_fps_hidden: bool,
+        now: Instant,
+    ) -> Result<()> {
+        if let Some(window) = &mut self.watermark_window {
+            let end = *self.watermark_end.get_or_insert(now + Self::WATERMARK_TIME);
+            if IS_DECK && now >= end {
+                window.hide();
+            } else {
+                window.update(game_window, Watermark::draw)?;
+            }
         }
         if is_fps_hidden {
             self.fps_window.hide();

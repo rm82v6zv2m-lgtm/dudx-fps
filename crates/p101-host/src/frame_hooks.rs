@@ -1,7 +1,7 @@
 //! Our hooks on a frame of the game, in the order in which they run: from the update of its root object to
 //! its frame limiter.
 
-use crate::{frame_log::FrameLog, game_clock::GameClock, overlay::Overlay};
+use crate::{frame_cap::FrameCap, frame_log::FrameLog, game_clock::GameClock, overlay::Overlay};
 use p101_cuts::Cuts;
 use p101_draw::DrawThread;
 use p101_engine::{
@@ -84,6 +84,7 @@ impl FrameHooks {
     }
 
     /// Builds a part of the figures that a cut spreads over several frames, then runs the limiter unless it is skipped.
+    /// On the Deck our own cap replaces a skipped one.
     /// The engine builds them, so an exception of the game may leave through this.
     ///
     /// # Safety
@@ -96,6 +97,8 @@ impl FrameHooks {
         Cuts::build_waiting_figures();
         if !is_skipped {
             unsafe { original(client) };
+        } else if cfg!(feature = "deck") {
+            Game::try_with(FrameCap::wait);
         }
     }
 

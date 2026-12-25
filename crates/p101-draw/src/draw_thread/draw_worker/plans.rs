@@ -1,8 +1,8 @@
+use super::pause::pause;
 use p101_mirror::{live::PlanQueue, plan::FramePlan};
 use p101_scene::world_split::FrameId;
 use std::{
     cmp::Ordering,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -65,7 +65,7 @@ impl Plans {
             if Instant::now() > deadline {
                 return Err(PlanError::TimedOut);
             }
-            thread::yield_now();
+            pause(deadline - Instant::now());
         }
     }
 

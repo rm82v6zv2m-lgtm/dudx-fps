@@ -40,6 +40,7 @@
 //! of a hook, such as `before` and `through`, at the macro `hook_site!`.
 
 mod exports;
+mod frame_cap;
 mod frame_hooks;
 mod frame_log;
 mod game_clock;

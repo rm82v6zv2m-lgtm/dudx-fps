@@ -49,3 +49,49 @@ The "DUDX FPS" watermark can be dragged and changed in size the same way.
   KingsIsle Entertainment. 
 - **It is free and open source** under the [GPL-3.0](LICENSE). You may use, change and share it, as long as you keep the
   credit and share your source code under the same licence. Copyright (C) 2026 DUDX.
+
+## This fork: changes for the Steam Deck
+
+This is a modified copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps), changed in December 2026. The changes were made specifically for the **Steam Deck**. All credit for the mod itself goes to its developer. They are not responsible for this version, so please do not report its problems to them.
+
+Most changes are behind the Cargo feature `deck`. Those marked with * apply to every build.
+
+**Drawing**
+
+- The draw thread asks for a flush each time it checks whether the GPU is done.* With DXVK it could otherwise wait for a frame that was never submitted.
+- It sleeps for a moment each time it waits, instead of keeping a core busy. Processor and GPU share 15 W on the Deck. It only does so under Wine, where such short sleeps are exact enough.
+- It prepares a frame while the GPU still draws the one before.
+
+**Saving power**
+
+- The game makes no more frames than the screen shows. DUDX FPS skips the game's own limiter, so in quiet places the game made frames that were dropped.
+- This cap adapts by itself to a frame limit set in SteamOS. It watches how many frames are dropped, slows the game down to what is shown, and speeds it up again step by step.
+- The overlay's thread no longer gets caught in an endless loop under Wine.* The likely cause is a request to paint that comes again until it is answered. Together with the Wine server, the loop took almost a whole core.
+- The overlay is drawn at most four times a second, and it has a dark backdrop instead of checking all the time how bright the game is behind it.
+
+**Overlay**
+
+- The frame rates start hidden, because SteamOS has its own display. F9 shows them.
+- The "DUDX FPS" watermark goes after five seconds.
+- The overlay attaches itself to the game again after a change between full screen and a window.
+
+**Building**
+
+- It also builds on Linux with llvm-mingw: `deck/build.sh`.*
+- There are new tests for the frame cap, the overlay's messages and the watermark.
+
+**Results** on one Steam Deck OLED at 1280x800 with a limit of 90 frames a second, for the whole device. "Before" is an earlier Deck version of this fork, without the frame cap and the fix for the endless loop:
+
+| | Before | Now |
+|---|---|---|
+| Quiet place | 18.6 W | about 9 W (read from the on-screen display) |
+| Crowded Commons | 18.7 W | 16.5 W |
+
+The number of players around differs each time, so these are rough values. Frame limits below 90 are covered by tests, but have not been tried on a Deck yet.
+
+**Install it on the Deck**
+
+1. Close the game.
+2. Put [`deck/d3d9.dll`](deck/d3d9.dll) from this fork into the game's `Bin` folder. The download link further up leads to the original version.
+3. Set the launch option `WINEDLLOVERRIDES="d3d9=n,b" %command%` in Steam.
+4. Run the game in a window. In full screen, the draw thread does not work.

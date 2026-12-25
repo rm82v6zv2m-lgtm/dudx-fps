@@ -1,4 +1,5 @@
 use super::{
+    IS_DECK,
     canvas::{Canvas, CanvasStyle},
     game_window::GameWindow,
 };
@@ -16,9 +17,14 @@ pub struct LayeredWindow {
     canvas: Canvas,
     /// `None` until the canvas is shown for the first time.
     last_background_check: Option<Instant>,
+    /// When the picture was last drawn. `None` until it is for the first time.
+    last_redraw: Option<Instant>,
 }
 
 impl LayeredWindow {
+    /// The least time between two pictures of an animated window that differ in nothing else.
+    const REDRAW_PERIOD: Duration = Duration::from_millis(if IS_DECK { 250 } else { 0 });
+
     pub fn new(style: &'static CanvasStyle) -> Result<Self> {
         let canvas = Canvas::new(style, 1.0)?;
         let flags =
@@ -34,6 +40,7 @@ impl LayeredWindow {
             style,
             canvas,
             last_background_check: None,
+            last_redraw: None,
         })
     }
 
@@ -55,7 +62,7 @@ impl LayeredWindow {
     }
 
     /// Checks how bright the game is behind the window, unless it did so a moment ago. Returns whether the
-    /// window has to be drawn again for it.
+    /// window has to be drawn again for it. On the Deck it never looks, and the canvas has a dark backdrop instead.
     fn adapt_to_background(&mut self, game_window: &GameWindow, corner: IVec2) -> bool {
         const PERIOD: Duration = Duration::from_millis(30);
         let is_recent = |last: Instant| last.elapsed() < PERIOD;
@@ -63,6 +70,9 @@ impl LayeredWindow {
             return false;
         }
         self.last_background_check = Some(Instant::now());
+        if IS_DECK {
+            return false;
+        }
         let background = unsafe { GetDCEx(Some(game_window.handle), None, DCX_CACHE) };
         let corner_in_game = corner - game_window.corner;
         let has_changed = self.canvas.adapt_to_background(background, corner_in_game);
@@ -87,7 +97,10 @@ impl LayeredWindow {
         let mut area = RECT::default();
         unsafe { GetWindowRect(self.handle, &mut area)? };
         let has_moved = IVec2::new(area.left, area.top) != corner;
-        if is_new || has_moved || has_adapted || self.style.is_animated {
+        let is_recent = |last: Instant| last.elapsed() < Self::REDRAW_PERIOD;
+        let is_due = self.style.is_animated && !self.last_redraw.is_some_and(is_recent);
+        if is_new || has_moved || has_adapted || is_due {
+            self.last_redraw = Some(Instant::now());
             self.canvas.redraw(draw);
             self.present(corner)?;
         }

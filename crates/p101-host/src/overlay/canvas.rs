@@ -1,4 +1,4 @@
-use super::black_pixels::BlackPixels;
+use super::{IS_DECK, black_pixels::BlackPixels};
 use glam::{IVec2, Vec2};
 use std::ptr::{null_mut, slice_from_raw_parts_mut};
 use windows::{
@@ -131,6 +131,9 @@ impl Canvas {
         copied.is_ok() && self.black_pixels.update(self.bitmap.pixels())
     }
 
+    /// The opacity of the black behind the picture, which keeps it readable on the Deck where the game is bright.
+    const BACKDROP: u8 = 120;
+
     /// Replaces the picture. While `draw` runs, the lowest byte of a pixel is its opacity.
     pub fn redraw(&mut self, draw: impl FnOnce(&mut Self)) {
         self.bitmap.pixels().fill(0);
@@ -139,6 +142,11 @@ impl Canvas {
         for (pixel, &is_black) in pixels.zip(&self.black_pixels.is_black) {
             let [opacity, ..] = pixel.to_le_bytes();
             let color = if is_black { 0 } else { opacity };
+            let opacity = if IS_DECK {
+                opacity.max(Self::BACKDROP)
+            } else {
+                opacity
+            };
             *pixel = u32::from_le_bytes([color, color, color, opacity]);
         }
     }

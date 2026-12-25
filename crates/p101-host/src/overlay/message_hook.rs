@@ -7,7 +7,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Gdi::{ClientToScreen, PtInRect},
+        Graphics::Gdi::{ClientToScreen, PtInRect, ValidateRect},
         System::SystemServices::MK_LBUTTON,
         UI::WindowsAndMessaging::*,
     },
@@ -36,14 +36,24 @@ impl MouseEvent {
     /// Takes the next event of this window of the calling thread, or returns `None` if there is none. Call it in each
     /// update, and never let it ask for a range of messages: Windows takes a window for hung if its thread has not
     /// asked for messages of every kind for five seconds.
+    ///
+    /// `WM_PAINT` comes again and again until the window is valid, so this makes it valid. Windows sends none to a
+    /// layered window, but Wine may. In any case the loop ends after `MAX_SKIPPED` other messages.
     pub fn next(window: HWND) -> Option<Self> {
+        const MAX_SKIPPED: usize = 16;
         let mut message = MSG::default();
-        while unsafe { PeekMessageW(&mut message, Some(window), 0, 0, PM_REMOVE) }.as_bool() {
+        for _ in 0..MAX_SKIPPED {
+            if !unsafe { PeekMessageW(&mut message, Some(window), 0, 0, PM_REMOVE) }.as_bool() {
+                break;
+            }
             let cursor = IVec2::new(message.wParam.0 as i32, message.lParam.0 as i32);
             match message.message {
                 PRESS => return Some(Self::Press(cursor)),
                 RELEASE => return Some(Self::Release(cursor)),
                 RELEASE_ELSEWHERE => return Some(Self::ReleaseElsewhere),
+                WM_PAINT => {
+                    let _ = unsafe { ValidateRect(Some(window), None) };
+                }
                 _ => {}
             }
         }

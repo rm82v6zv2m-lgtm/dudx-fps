@@ -16,6 +16,7 @@ mod extra;
 mod frame_queue;
 mod gpu_fence;
 mod pace;
+mod pause;
 mod plans;
 mod prediction;
 #[cfg(test)]
@@ -42,6 +43,7 @@ use hashbrown::HashSet;
 use p101_mirror::plan::FramePlan;
 use p101_scene::{stream::NodeId, world_split::OwnershipChanges};
 use pace::FramePacing;
+use pause::pause;
 use plans::{PlanError, Plans};
 use prediction::Prediction;
 use std::{
@@ -51,7 +53,6 @@ use std::{
         atomic::Ordering::SeqCst,
         mpsc::{Receiver, Sender},
     },
-    thread,
     time::{Duration, Instant},
 };
 use windows::{Win32::Foundation::HWND, core::Interface};
@@ -157,7 +158,7 @@ impl DrawWorker {
 
     /// Presents the finished frame of the game at its refresh.
     fn present_game_frame(&mut self) -> Result<(), DrawError> {
-        self.fence.wait()?;
+        self.fence.end_frame()?;
         self.pace.record_cost(Instant::now());
         self.present_on_time()?;
         present_counts::BY_DRAW_THREAD.fetch_add(1, SeqCst);
@@ -169,7 +170,7 @@ impl DrawWorker {
         let mut now = Instant::now();
         let earliest = self.pace.earliest_present(now);
         while now < earliest {
-            thread::yield_now();
+            pause(earliest - now);
             now = Instant::now();
         }
         let (present, device) = (self.device.methods().Present, self.device.as_raw());
@@ -219,6 +220,7 @@ impl DrawWorker {
     fn draw_or_skip(&mut self, commands: &CommandBuffer) -> DrawnFrame {
         let next = self.frames.front();
         if next.is_some_and(|next| next.starts_with_clear == Some(true)) {
+            present_counts::DROPPED.fetch_add(1, SeqCst);
             self.interleaver.skip(commands.commands());
             return DrawnFrame {
                 reply: self.reply_without_split(commands),

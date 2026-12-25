@@ -1,8 +1,7 @@
-use super::CommandBuffer;
+use super::{CommandBuffer, pause::pause};
 use std::{
     collections::VecDeque,
     sync::mpsc::{Receiver, RecvTimeoutError},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -50,7 +49,7 @@ impl FrameQueue {
                 Ok(frame) => self.received.push_back(frame),
                 Err(RecvTimeoutError::Disconnected) => return false,
                 Err(RecvTimeoutError::Timeout) if left.is_zero() => return true,
-                Err(RecvTimeoutError::Timeout) => thread::yield_now(),
+                Err(RecvTimeoutError::Timeout) => pause(left),
             }
         }
         false
