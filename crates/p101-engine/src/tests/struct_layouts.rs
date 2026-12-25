@@ -145,16 +145,27 @@ compared_code! {
     PLACE_BODY 0x1a03040..0x1a03118 uses BodyPlacement;
 }
 
+/// Returns the compared pieces of code as signatures, from an image of [`ADDRESSED_BUILD`].
+pub fn compared_signatures(addressed: &Image) -> Vec<Signature> {
+    assert_eq!(addressed.timestamp(), ADDRESSED_BUILD);
+    let signatures = COMPARED_CODE.iter();
+    signatures
+        .map(|(name, rvas)| signature(addressed, name, rvas.clone()))
+        .collect()
+}
+
+/// Returns where the compared pieces of code begin in [`ADDRESSED_BUILD`].
+pub fn compared_places() -> impl Iterator<Item = u32> {
+    COMPARED_CODE.iter().map(|(_, rvas)| rvas.start)
+}
+
 #[test]
 #[ignore = "needs WIZ_DUMP_IMAGES"]
 fn all_builds_use_same_struct_layouts() {
     let images = Image::all_saved();
     let addressed = images.iter().find(|it| it.timestamp() == ADDRESSED_BUILD);
     let addressed = addressed.expect("WIZ_DUMP_IMAGES has no image of 17 Dec");
-    let signatures = COMPARED_CODE.iter();
-    let signatures: Vec<_> = signatures
-        .map(|(name, rvas)| signature(addressed, name, rvas.clone()))
-        .collect();
+    let signatures = compared_signatures(addressed);
     for image in &images {
         found_in(image, Code::scan(image, &signatures));
     }

@@ -6,7 +6,8 @@
 //! the engine's classes and most slots of the vtables are written out as numbers, because no update
 //! has moved them. The tests compare in all saved images the code that reads these fields and the
 //! functions in these slots. They are ignored without `--include-ignored`, so run them after each
-//! change here, and after an update of the game, once [`Image::SUPPORTED_BUILD`] names the new build.
+//! change here, and after an update of the game, once [`Image::SUPPORTED_BUILD`] names the new build. Until then
+//! `compatibility` makes the same comparison in the running game.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +18,7 @@ mod chat;
 mod client;
 mod code;
 mod collision;
+mod compatibility;
 mod controller_manager;
 mod data_stream;
 mod figure_building;
@@ -88,12 +90,13 @@ engine! {
 }
 
 impl Engine {
-    /// Finds all addresses and offsets in a client image. Fails for any build but
-    /// [`Image::SUPPORTED_BUILD`], or if one of them is not found.
+    /// Finds all addresses and offsets in a client image. Any build but [`Image::SUPPORTED_BUILD`] must have the
+    /// same code wherever we rely on it.
     pub fn resolve(image: &Image) -> Result<Self, ResolveError> {
         let build = image.timestamp();
         if build != Image::SUPPORTED_BUILD {
-            return Err(ResolveError::UnknownBuild(build));
+            return compatibility::resolve(image)
+                .map_err(|difference| ResolveError::UnknownBuild { build, difference });
         }
         Self::find(&Code::scan(image, &Self::signatures())?)
     }

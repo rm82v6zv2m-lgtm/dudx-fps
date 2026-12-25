@@ -4,13 +4,13 @@ use crate::{
     Engine, ResolveError,
     abi::Node,
     code::{Code, Signature},
-    image::{Image, SectionKind},
+    compatibility::{self, compared_opcodes, functions_in, has_vtables, loaded_rvas},
+    image::Image,
 };
-use iced_x86::{Code as Opcode, Decoder, DecoderOptions};
 use std::{
-    collections::{BTreeSet, HashSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    thread,
 };
 
 /// The oldest build that our layouts have to fit, that of 20 Sep. After an update that moves a number
@@ -29,104 +29,15 @@ fn found_in<T>(image: &Image, result: Result<T, ResolveError>) -> T {
     result.unwrap_or_else(|error| panic!("client build {:#x}: {error}", image.timestamp()))
 }
 
-/// Lists where the fields, the functions and the signatures are, one in each line. A method has its
-/// slot, its function and its vtables: `body.update +0x90 is code at 0x19fcb30 in 0x2d7f480`.
+/// Lists where the fields, the functions and the signatures are, one in each line.
 fn listing(image: &Image) -> Vec<String> {
     let code = found_in(image, Code::scan(image, &Engine::signatures()));
-    let engine = format!("{:#?}", found_in(image, Engine::find(&code)));
-    let mut groups = Vec::new();
-    let mut lines = Vec::new();
-    for line in engine.lines() {
-        let line = line.trim().trim_end_matches(',');
-        let (name, value) = line.split_once(": ").unwrap_or(("", line));
-        if value.ends_with(['{', '[']) {
-            groups.push(name);
-        } else if value.ends_with(['}', ']']) {
-            groups.pop();
-        } else {
-            let names = [&groups[..], &[name]].concat().join(".");
-            lines.push(format!("{} {value}", names.trim_matches('.')));
-        }
-    }
-    let places = code.signatures.iter();
-    let places = places.map(|(signature, rva)| format!("{} at {rva:#x}", signature.name));
-    lines.extend(BTreeSet::from_iter(places));
-    lines
+    compatibility::listing(&found_in(image, Engine::find(&code)), &code)
 }
 
 fn listing_path(image: &Image) -> PathBuf {
     let name = format!("src/tests/{:08x}.txt", image.timestamp());
     [env!("CARGO_MANIFEST_DIR"), &name].iter().collect()
-}
-
-/// Returns the RVAs and offsets behind a text in a line of a listing, up to the next word.
-fn numbers_after(text: &str, line: &str) -> Vec<u32> {
-    let numbers = line.split_once(text).map_or("", |(_, numbers)| numbers);
-    let words = numbers.split(' ').map_while(|word| word.strip_prefix("0x"));
-    words
-        .map(|word| u32::from_str_radix(word, 16).unwrap())
-        .collect()
-}
-
-/// Returns the vtables that a line names.
-fn vtables_in(line: &str) -> Vec<u32> {
-    [" in ", "vtable at "]
-        .map(|text| numbers_after(text, line))
-        .concat()
-}
-
-/// Returns the function that a line names, and the first one of its first vtable.
-fn functions_in(line: &str, image: &Image) -> Vec<u32> {
-    let mut functions = numbers_after("code at ", line);
-    let vtable = vtables_in(line).first().copied();
-    functions.extend(vtable.and_then(|vtable| image.function_at(vtable)));
-    functions
-}
-
-/// Returns whether each vtable in a line is where the code loads one, and holds the function in its
-/// slot and other functions before it.
-fn has_vtables(line: &str, image: &Image, loaded_rvas: &HashSet<u32>) -> bool {
-    let slot = numbers_after(" +", line)
-        .first()
-        .copied()
-        .unwrap_or_default();
-    let function = functions_in(line, image).first().copied();
-    vtables_in(line).into_iter().all(|vtable| {
-        let mut slots = (vtable..=vtable + slot).step_by(8);
-        loaded_rvas.contains(&vtable)
-            && slots.all(|slot| image.function_at(slot).is_some())
-            && image.function_at(vtable + slot) == function
-    })
-}
-
-/// Returns the RVAs that a `lea` of the code loads. Each vtable is among them, because the
-/// constructors of its class load it.
-fn loaded_rvas(image: &Image) -> HashSet<u32> {
-    let mut rvas = HashSet::new();
-    for (section, code) in image.sections(SectionKind::Code) {
-        for (rva, bytes) in (section..).zip(code.array_windows::<7>()) {
-            if let [0x48 | 0x4c, 0x8d, operands, distance @ ..] = *bytes
-                && operands & 0xc7 == 0x05
-            {
-                rvas.insert((rva + 7).wrapping_add_signed(i32::from_le_bytes(distance)));
-            }
-        }
-    }
-    rvas
-}
-
-/// Returns the opcodes of a function, which ends where `int3` fills it up to a multiple of 16.
-fn opcodes(image: &Image, rva: u32) -> Vec<Opcode> {
-    let code = image.read(rva, (image.size() - rva) as usize).unwrap();
-    let is_end = |ip: usize| {
-        let padding = &code[ip..ip.next_multiple_of(16)];
-        !padding.is_empty() && padding.iter().all(|&byte| byte == 0xcc)
-    };
-    let decoder = Decoder::with_ip(64, code, 0, DecoderOptions::NONE);
-    let function = decoder
-        .into_iter()
-        .take_while(|it| !is_end(it.ip() as usize));
-    function.map(|it| it.code()).collect()
 }
 
 /// Writes a missing listing and fails, so that somebody compares it.
@@ -153,20 +64,6 @@ fn supported_build_matches_listing() {
 #[test]
 #[ignore = "needs WIZ_DUMP_IMAGES"]
 fn all_builds_have_the_same_engine() {
-    /// Functions with other instructions in an older build although they do the same: one has other
-    /// registers, and a table of addresses ends the other. A name ends with a space, so that it is
-    /// not the start of a longer one.
-    const OTHER_CODE: [&str; 2] = ["node.set_child_at ", "renderer.draw_mesh "];
-    /// How many of their first instructions are compared all the same.
-    const SAME_START: usize = 13;
-    let code_in = |line: &str, image: &Image| {
-        let functions = functions_in(line, image).into_iter();
-        let mut code: Vec<_> = functions.map(|rva| opcodes(image, rva)).collect();
-        if OTHER_CODE.iter().any(|name| line.starts_with(name)) {
-            code[0].truncate(SAME_START);
-        }
-        code
-    };
     let images = images_to_fit();
     let newest = images.last().unwrap();
     let expected = listing(newest);
@@ -182,7 +79,7 @@ fn all_builds_have_the_same_engine() {
             if functions_in(line, image).iter().any(|rva| rva % 16 != 0) {
                 report("no function begins there");
             }
-            if code_in(line, image) != code_in(expected, newest) {
+            if compared_opcodes(line, image) != compared_opcodes(expected, newest) {
                 report("other instructions");
             }
             if !has_vtables(line, image, &loaded_rvas) {
@@ -225,7 +122,7 @@ fn vtables_are_as_expected() {
 #[ignore = "needs WIZ_DUMP_IMAGES"]
 fn rejects_unknown_builds_and_unclear_signatures() {
     let error = Engine::resolve(&Image::all_saved()[0]).unwrap_err();
-    assert!(matches!(error, ResolveError::UnknownBuild(_)));
+    assert!(matches!(error, ResolveError::UnknownBuild { .. }));
 
     let signatures = [
         ("missing", "48 8B 48 ?? CC C3 CC C3 CC C3"),
@@ -237,4 +134,78 @@ fn rejects_unknown_builds_and_unclear_signatures() {
     };
     let counts = errors.iter().map(|error| (error.name, error.count.min(2)));
     assert!(counts.eq([("missing", 0), ("common", 2)]));
+}
+
+/// Writes a missing fingerprint and fails, because the crate has to be built again with it.
+#[test]
+#[ignore = "needs WIZ_DUMP_IMAGES"]
+fn fingerprint_is_that_of_supported_build() {
+    let mut image = Image::supported();
+    image.rebase(0);
+    let code = found_in(&image, Code::scan(&image, &Engine::signatures()));
+    let engine = found_in(&image, Engine::find(&code));
+    let compared = struct_layouts::compared_signatures(&image);
+    let expected = compatibility::fingerprint(&image, &engine, &compared);
+    let path = "src/compatibility/fingerprint.txt";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    if fs::read_to_string(&path).unwrap() != expected {
+        fs::write(&path, expected).unwrap();
+        panic!("{} was out of date; run the test again", path.display());
+    }
+    let read = compatibility::compared_code();
+    let read = read.iter().map(|signature| signature.bytes);
+    assert!(read.eq(compared.iter().map(|signature| signature.bytes)));
+}
+
+/// An update that leaves our places alone changes the timestamp, and the client is loaded anywhere.
+#[test]
+#[ignore = "needs WIZ_DUMP_IMAGES"]
+fn accepts_newer_build_with_same_code() {
+    let mut image = Image::supported();
+    image.set_timestamp(Image::SUPPORTED_BUILD + 1);
+    for base in [0, 0x1_4000_0000, 0x7ff6_1234_0000] {
+        image.rebase(base);
+        let engine = Engine::resolve(&image).unwrap();
+        assert_eq!(
+            image.rva(engine.mesh.vtable.address().addr() as u64),
+            Some(0x2ec_df78)
+        );
+    }
+}
+
+/// Changes one instruction in each place that we rely on, one place after the other.
+#[test]
+#[ignore = "needs WIZ_DUMP_IMAGES"]
+fn rejects_newer_build_with_any_other_code() {
+    const BREAKPOINT: u8 = 0xf4;
+    let new_image = || {
+        let mut image = Image::supported();
+        image.rebase(0);
+        image.set_timestamp(Image::SUPPORTED_BUILD + 1);
+        image
+    };
+    let image = new_image();
+    let engine = Engine::resolve(&image).unwrap();
+    let lines = compatibility::engine_lines(&engine);
+    let functions = lines.iter().flat_map(|line| functions_in(line, &image));
+    let compared = struct_layouts::compared_places();
+    let mut places: Vec<_> = functions.chain(compared).collect();
+    places.sort_unstable();
+    places.dedup();
+    assert!(places.len() > 150, "{}", places.len());
+    let share = places.len().div_ceil(6);
+    thread::scope(|scope| {
+        for places in places.chunks(share) {
+            scope.spawn(move || {
+                let mut image = new_image();
+                for &rva in places {
+                    let byte = image.replace_byte(rva, BREAKPOINT);
+                    let error = Engine::resolve(&image).err();
+                    let is_rejected = matches!(error, Some(ResolveError::UnknownBuild { .. }));
+                    assert!(is_rejected, "changed code at {rva:#x} is accepted");
+                    image.replace_byte(rva, byte);
+                }
+            });
+        }
+    });
 }

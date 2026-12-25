@@ -21,6 +21,17 @@ impl Image {
         images
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_timestamp(&mut self, timestamp: u32) {
+        self.timestamp = timestamp;
+    }
+
+    /// Replaces a byte and returns the old one.
+    #[cfg(test)]
+    pub(crate) fn replace_byte(&mut self, rva: u32, byte: u8) -> u8 {
+        std::mem::replace(&mut self.bytes[rva as usize], byte)
+    }
+
     fn load() -> impl Iterator<Item = Self> {
         let paths = env::var_os("WIZ_DUMP_IMAGES")
             .expect("WIZ_DUMP_IMAGES is not set; it lists the saved client images");

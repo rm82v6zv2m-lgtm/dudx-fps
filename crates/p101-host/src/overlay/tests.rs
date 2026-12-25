@@ -7,6 +7,7 @@ use super::{
     message_hook::{MessageHook, MouseEvent},
     movable_window::MovableWindow,
     placement::Placement,
+    update_notice::UpdateNotice,
     watermark::Watermark,
 };
 use glam::{IVec2, ivec2};
@@ -63,6 +64,7 @@ fn draws_everything_within_its_window() {
             display.draw(canvas, 144);
         });
         assert_draws_within(&Watermark::STYLE, scale, Watermark::draw);
+        assert_draws_within(&UpdateNotice::STYLE, scale, UpdateNotice::draw);
     }
 }
 
@@ -113,6 +115,29 @@ fn watermark_stays_visible_when_fps_toggles() {
     overlay.update_windows(&game, true, end).unwrap();
     let is_watermark_visible = overlay.watermark_window.as_ref().map(is_visible);
     assert_eq!(is_watermark_visible, watermark.map(|_| !IS_DECK));
+}
+
+#[test]
+fn update_notice_goes_after_its_time() {
+    let game = game_window(IVec2::splat(-20_000), ivec2(1280, 800), 1.0);
+    let mut notice = UpdateNotice::new().unwrap();
+    let handle = notice.window().handle();
+    let is_visible = || unsafe { IsWindowVisible(handle) }.as_bool();
+    let start = Instant::now();
+    let mut update = |seconds| {
+        let now = start + Duration::from_secs(seconds);
+        notice.update(&game, now).unwrap()
+    };
+    assert!(update(0) && update(10) && is_visible());
+    notice.hide();
+    assert!(!is_visible());
+    let mut update = |seconds| {
+        let now = start + Duration::from_secs(seconds);
+        notice.update(&game, now).unwrap()
+    };
+    assert!(update(100) && update(109) && is_visible());
+    assert!(!update(110));
+    assert!(!is_visible());
 }
 
 #[test]

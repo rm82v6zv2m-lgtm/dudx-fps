@@ -19,9 +19,9 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum ResolveError {
     #[error(
-        "client build {0:#x} is unknown: this performance_101 was made for another version of the game"
+        "client build {build:#x} is unknown: this performance_101 was made for another version of the game: {difference}"
     )]
-    UnknownBuild(u32),
+    UnknownBuild { build: u32, difference: String },
     #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     Signatures(Vec<SignatureError>),
     #[error("{cause} (at {location})")]

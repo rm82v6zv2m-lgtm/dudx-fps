@@ -22,7 +22,7 @@ pub enum EngineError {
 
 impl Live<Engine> {
     /// Finds the engine's functions and fields in the running client, and keeps them for the life of
-    /// the process. Fails for a build that is not supported, or if anything is missing.
+    /// the process. Fails for a build with other code where we rely on it, or if anything is missing.
     ///
     /// # Safety
     /// Nothing may have hooked the client yet, and nobody may change its code or the protection of
@@ -34,6 +34,9 @@ impl Live<Engine> {
         let (timestamp, size) = (image.timestamp(), image.size());
         tracing::info!("start: client build {timestamp:#x}, {size} bytes");
         let engine = Engine::resolve(&image)?;
+        if timestamp != Image::SUPPORTED_BUILD {
+            tracing::warn!("client build {timestamp:#x} is new, but has the code that we expect");
+        }
         Ok(unsafe { Self::assume(Box::leak(Box::new(engine))) })
     }
 }

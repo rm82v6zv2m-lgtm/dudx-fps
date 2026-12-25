@@ -52,7 +52,7 @@ The "DUDX FPS" watermark can be dragged and changed in size the same way.
 
 ## This fork: changes for the Steam Deck
 
-This is a modified copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps), changed in December 2026. The changes were made specifically for the **Steam Deck**. All credit for the mod itself goes to its developer. They are not responsible for this version, so please do not report its problems to them.
+This is a modified copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps), changed in December 2026. The current version of this fork is **7**. The changes were made specifically for the **Steam Deck**. All credit for the mod itself goes to its developer. They are not responsible for this version, so please do not report its problems to them.
 
 Most changes are behind the Cargo feature `deck`. Those marked with * apply to every build.
 
@@ -75,10 +75,16 @@ Most changes are behind the Cargo feature `deck`. Those marked with * apply to e
 - The "DUDX FPS" watermark goes after five seconds.
 - The overlay attaches itself to the game again after a change between full screen and a window.
 
+**Game updates** (new in version 7)
+
+- It can keep working after an update of the game.* The original runs with exactly one version of the game. This fork compares a version that it does not know with the one it was made for: the functions it uses or replaces, the shapes of their classes, and the code that its fixed offsets come from. It only runs if all of that is the same.
+- Otherwise it stays off, the game plays on without it, and a notice tells you so for 20 seconds:* "DUDX FPS is off: mod update required". You then need a newer `d3d9.dll`.
+- This was tested with imitated versions of the game: one with the same code at other addresses, and one for each compared place with a change there. It has not met a real update yet. A change deeper inside the game, in code that is not compared, would go unnoticed.
+
 **Building**
 
 - It also builds on Linux with llvm-mingw: `deck/build.sh`.*
-- There are new tests for the frame cap, the overlay's messages and the watermark.
+- There are new tests for the frame cap, the overlay's messages, the watermark, the comparison of game versions and the notice.
 
 **Results** on one Steam Deck OLED at 1280x800 with a limit of 90 frames a second, for the whole device. "Before" is an earlier Deck version of this fork, without the frame cap and the fix for the endless loop:
 
@@ -92,6 +98,6 @@ The number of players around differs each time, so these are rough values. Frame
 **Install it on the Deck**
 
 1. Close the game.
-2. Put [`deck/d3d9.dll`](deck/d3d9.dll) from this fork into the game's `Bin` folder. The download link further up leads to the original version.
+2. Put [`deck/d3d9.dll`](deck/d3d9.dll) from this fork into the game's `Bin` folder. The download link further up leads to the original version. The checksum of the file is in [`deck/d3d9.dll.sha256`](deck/d3d9.dll.sha256).
 3. Set the launch option `WINEDLLOVERRIDES="d3d9=n,b" %command%` in Steam.
 4. Run the game in a window. In full screen, the draw thread does not work.

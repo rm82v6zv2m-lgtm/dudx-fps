@@ -32,7 +32,8 @@
 //! thread is the game's.
 //!
 //! A part that cannot start stays off, and the engine draws the whole world of a frame that we cannot split. The log
-//! says why. If the start itself fails, or our code panics anywhere but in the mirror, `Shutdown::request` ends all
+//! says why. If the client is so new that its code differs where we rely on it, `UpdateNotice` tells the player. If the
+//! start itself fails, or our code panics anywhere but in the mirror, `Shutdown::request` ends all
 //! this for good, and the game plays on: the hooks finish what is open and then only call the game's functions, and our
 //! main thread, the `Session` in `p101-hooks`, ends the others.
 //!

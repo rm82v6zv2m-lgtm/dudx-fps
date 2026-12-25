@@ -19,7 +19,10 @@ mod placement;
 mod reattachment;
 #[cfg(test)]
 mod tests;
+mod update_notice;
 mod watermark;
+
+pub use update_notice::UpdateNotice;
 
 use fps_display::FpsDisplay;
 use frame_times::FrameTracker;

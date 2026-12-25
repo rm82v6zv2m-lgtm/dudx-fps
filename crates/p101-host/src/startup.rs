@@ -1,6 +1,10 @@
 //! Opens the log, finds the engine and starts all parts.
 
-use crate::{frame_hooks::FrameHooks, overlay::Overlay, split_hooks::SplitHooks};
+use crate::{
+    frame_hooks::FrameHooks,
+    overlay::{Overlay, UpdateNotice},
+    split_hooks::SplitHooks,
+};
 use p101_cuts::{CompiledShaderCache, Cuts};
 use p101_draw::DrawThread;
 use p101_engine::Engine;
@@ -29,11 +33,16 @@ enum StartupError {
 pub struct Startup;
 
 impl Startup {
-    /// Starts everything, or requests a shutdown if that fails. After `ShuttingDown` one is requested already.
+    /// Starts everything, or requests a shutdown if that fails, and tells the player if the game is too new. After `ShuttingDown` one is requested already.
     pub fn run(session: &mut Session) {
         match Self::start(session) {
             Ok(()) | Err(StartupError::Hook(HookError::ShuttingDown)) => {}
-            Err(error) => Shutdown::request(error),
+            Err(error) => {
+                if matches!(error, StartupError::Engine(_)) {
+                    Self::log_failed_start("update notice", UpdateNotice::start());
+                }
+                Shutdown::request(error);
+            }
         }
     }
 
