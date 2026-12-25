@@ -26,7 +26,7 @@ Wizard101 does almost everything on a single core, while other cores and the GPU
 ## Install it
 
 1. Close the game.
-2. Download [`d3d9.dll`](https://github.com/41Baloo/dudx-fps/releases/latest/download/d3d9.dll) and put it into the game's `Bin` folder, usually `C:\ProgramData\KingsIsle Entertainment\Wizard101\Bin`.
+2. Download [`d3d9.dll`](https://github.com/rm82v6zv2m-lgtm/dudx-fps/releases/latest/download/d3d9.dll) and put it into the game's `Bin` folder, usually `C:\ProgramData\KingsIsle Entertainment\Wizard101\Bin`.
 3. Start the game as always.
 
 To remove it, close the game and delete that file.
@@ -98,6 +98,6 @@ The number of players around differs each time, so these are rough values. Frame
 **Install it on the Deck**
 
 1. Close the game.
-2. Put [`deck/d3d9.dll`](deck/d3d9.dll) from this fork into the game's `Bin` folder. The download link further up leads to the original version. The checksum of the file is in [`deck/d3d9.dll.sha256`](deck/d3d9.dll.sha256).
+2. Download [`d3d9.dll`](https://github.com/rm82v6zv2m-lgtm/dudx-fps/releases/latest/download/d3d9.dll) and put it into the game's `Bin` folder. This is the version for the Steam Deck. For a normal PC, take the [original](https://github.com/41Baloo/dudx-fps/releases/latest). The same file is in this repository as [`deck/d3d9.dll`](deck/d3d9.dll), with its [checksum](deck/d3d9.dll.sha256).
 3. Set the launch option `WINEDLLOVERRIDES="d3d9=n,b" %command%` in Steam.
 4. Run the game in a window. In full screen, the draw thread does not work.
