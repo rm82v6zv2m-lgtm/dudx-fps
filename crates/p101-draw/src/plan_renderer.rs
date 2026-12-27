@@ -8,7 +8,7 @@ mod tests;
 mod verifier;
 
 use crate::{
-    Marker, SharedDevice,
+    DrawMarker, SharedDevice,
     commands::CommandReader,
     interleaver::{DeviceObjects, Interleaver},
 };
@@ -85,11 +85,10 @@ impl PlanRenderer {
     }
 
     /// Returns the units that we cannot draw in this frame, each with the first reason.
-    /// `creation_budget` limits only what the game's units need.
     pub fn prepare(
         &mut self,
         split: &SplitPlan<'_>,
-        creation_budget: Duration,
+        game_unit_creation_budget: Duration,
         game_objects: &DeviceObjects,
     ) -> HashMap<NodeId, DrawFallback> {
         let epoch = Some(split.plan.epoch);
@@ -106,7 +105,7 @@ impl PlanRenderer {
             self.resources.sweep(split.plan);
         }
         let pending_draws = self.find_pending_draws(split);
-        let has_time = || start.elapsed() < creation_budget;
+        let has_time = || start.elapsed() < game_unit_creation_budget;
         self.resources
             .create_missing(&pending_draws, game_objects, has_time);
         let fallbacks = self.find_fallbacks(&pending_draws);
@@ -173,11 +172,11 @@ impl PlanRenderer {
     }
 
     /// `engine_plan` is the plan of the frame that the engine drew, or `None` to compare nothing.
-    /// `camera_draws` replace the engine's draws in the world's view, in order; empty if it stays.
+    /// `camera_draws` replace the engine's draws in the world's view, in order.
     pub fn play<'c>(
         &mut self,
         split: &SplitPlan<'_>,
-        parts: impl Iterator<Item = (Option<Marker>, CommandReader<'c>)> + Clone,
+        parts: impl Iterator<Item = (Option<DrawMarker>, CommandReader<'c>)> + Clone,
         engine_plan: Option<&FramePlan>,
         camera_draws: &[Vec<u8>],
         interleaver: &mut Interleaver,

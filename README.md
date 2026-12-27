@@ -26,10 +26,21 @@ Wizard101 does almost everything on a single core, while other cores and the GPU
 ## Install it
 
 1. Close the game.
-2. Download [`d3d9.dll`](https://github.com/41Baloo/dudx-fps/releases/latest/download/d3d9.dll) and put it into the game's `Bin` folder, usually `C:\ProgramData\KingsIsle Entertainment\Wizard101\Bin`.
+2. Download [`d3d9.dll`](https://github.com/rm82v6zv2m-lgtm/dudx-fps/releases/latest/download/d3d9.dll) and put it into the game's `Bin` folder, usually `C:\ProgramData\KingsIsle Entertainment\Wizard101\Bin`.
 3. Start the game as always.
 
 To remove it, close the game and delete that file.
+
+If the game changes too much due to an update DUDX FPS switches itself off and will ask you to update it. Close the game and replace `d3d9.dll` with the latest download (or remove it for the time being).
+
+## Linux, Steam Deck and Wine
+
+Put the same `d3d9.dll` in the game's `Bin` folder.
+
+- In **Steam (Proton)**, right-click Wizard101 and choose **Manage** --> **Browse local files** to find `Bin`.
+  Under **Properties** --> **General** --> **Launch Options**, enter `WINEDLLOVERRIDES="d3d9=n,b" %command%`.
+- If you used the game's launcher in **Wine**, look in your Wine folder under `drive_c/ProgramData/KingsIsle Entertainment/Wizard101/Bin`.
+  Wine 11.7 and newer load the file automatically. On older versions, open `winecfg`, go to **Libraries** and add `d3d9` as **native, builtin**.
 
 ## While you play
 
@@ -40,6 +51,7 @@ DUDX FPS comes with an overlay:
 - **Drag** it to where you want it.
 - **Click** it to change its size: small, medium or large.
 - **F9** hides it and shows it again.
+- **Right-click** it to limit FPS to your monitor's refresh rate and save power. Right-click again to turn the limit off.
 
 The "DUDX FPS" watermark can be dragged and changed in size the same way.
 
@@ -50,8 +62,14 @@ The "DUDX FPS" watermark can be dragged and changed in size the same way.
 - **It is free and open source** under the [GPL-3.0](LICENSE). You may use, change and share it, as long as you keep the
   credit and share your source code under the same licence. Copyright (C) 2026 DUDX.
 
-## This fork
+## This fork: small changes for the Steam Deck
 
-This is a copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps). All credit goes to its developer.
+This is a modified copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps), changed in December 2026. The current version of this fork is **8**. All credit goes to the developer of the mod. They are not responsible for this version, so please do not report its problems to them. For a normal PC, take the [original](https://github.com/41Baloo/dudx-fps/releases/latest).
 
-[`deck/d3d9.dll`](deck/d3d9.dll) is currently the **unmodified** file from the developer's [release v0.1.1](https://github.com/41Baloo/dudx-fps/releases/tag/v0.1.1), and the source code here is that of the same release. It is there to test that version on the Steam Deck. The earlier modified version for the Deck is still available as [version 7](https://github.com/rm82v6zv2m-lgtm/dudx-fps/releases/tag/v7).
+Version 8 starts anew from the original: release v0.1.1 and the fix for running characters that came after it (commit `2d168e2`). The earlier changes of this fork are gone, because the original now has its own solutions for nearly all of them. Only three things differ:
+
+- **The frame limit is on from the start.** In the original you turn it on with a right-click on the overlay. A right-click still turns it off and on, and your choice is remembered. In a simulation of a 90 Hz screen, it also kept to system limits of 60, 45 and 40 frames a second, without making frames that nobody sees.
+- **The frame rates start hidden**, because SteamOS has its own display. F9 shows them, and your choice is remembered.
+- **The "DUDX FPS" watermark goes after five seconds.**
+
+[`deck/d3d9.dll`](deck/d3d9.dll) is the built file, with its [checksum](deck/d3d9.dll.sha256). `deck/build.sh` builds it on Linux with llvm-mingw.

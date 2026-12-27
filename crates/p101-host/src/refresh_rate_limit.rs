@@ -18,7 +18,7 @@ pub struct RefreshRateLimit;
 impl Setting for RefreshRateLimit {
     const KEY: &str = "limit_to_refresh_rate";
     type Value = bool;
-    const DEFAULT: bool = false;
+    const DEFAULT: bool = true;
 }
 
 impl RefreshRateLimit {
