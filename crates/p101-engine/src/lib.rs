@@ -1,35 +1,31 @@
-//! How the objects of the game and of its engine lie in memory, and where a client image has their
-//! functions.
-//!
-//! A module declares the layout of a few classes. Signatures find the functions, the vtables, the
-//! global variables and the fields of the game's own classes in the code of the client. The fields of
-//! the engine's classes and most slots of the vtables are written out as numbers, because no update
-//! has moved them. The tests compare in all saved images the code that reads these fields and the
-//! functions in these slots. They are ignored without `--include-ignored`, so run them after each
-//! change here, and after an update of the game, once [`Image::SUPPORTED_BUILD`] names the new build. Until then
-//! `compatibility` makes the same comparison in the running game.
+//! Where a client image has the functions, vtables and fields of the game and of its engine.
+//! Run `cargo xtask check-client FOLDER` after each change here, and after an update of the game.
 
 #![forbid(unsafe_code)]
 
 pub mod abi;
 mod behavior;
 mod body;
+mod camera_controller;
 mod chat;
 mod client;
 mod code;
 mod collision;
-mod compatibility;
 mod controller_manager;
 mod data_stream;
 mod figure_building;
 mod image;
 mod layout;
 mod mesh;
+mod mouse;
 mod node;
+mod overhead_text;
 mod particles;
 mod presenter;
+mod preview;
 mod renderer;
 mod shading;
+mod struct_layouts;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -41,12 +37,10 @@ pub use symbols::{FieldOffset, Function, Global, Method, MethodSlot};
 
 use code::{Code, Signature};
 
-/// Joins the layouts and the signatures of the modules in [`Engine`].
 macro_rules! engine {
     ($($module:ident { $($field:ident: $layout:ident),+ })+) => {
         $(pub use $module::{$($layout),+};)+
 
-        /// The addresses and offsets of one build of the client, grouped by class.
         #[derive(Debug)]
         pub struct Engine {
             $($(pub $field: $layout,)+)+
@@ -58,7 +52,7 @@ macro_rules! engine {
             }
 
             fn signatures() -> Vec<Signature> {
-                [$($module::SIGNATURES),+].concat()
+                [$($module::SIGNATURES,)+ struct_layouts::SIGNATURES].concat()
             }
         }
     };
@@ -68,11 +62,13 @@ engine! {
     client { client: ClientLayout, object: ObjectLayout }
     behavior { behavior: BehaviorLayout, render_behavior: RenderBehaviorLayout }
     body { body: BodyLayout }
+    camera_controller { camera_controller: CameraControllerLayout }
     controller_manager {
         controller_manager: ControllerManagerLayout,
         object_palette: ObjectPaletteLayout
     }
     presenter { presenter: PresenterLayout, view: ViewLayout, camera: CameraLayout }
+    preview { preview: PreviewLayout }
     renderer { renderer: RendererLayout, accumulator: AccumulatorLayout }
     shading { shading: ShadingLayout }
     node {
@@ -85,19 +81,14 @@ engine! {
     particles { particles: ParticleLayout }
     data_stream { data_stream: DataStreamLayout }
     chat { chat: ChatLayout }
+    mouse { mouse: MouseLayout }
+    overhead_text { overhead_text: OverheadTextLayout }
     figure_building { figure_building: FigureBuildingLayout }
     collision { collision: CollisionLayout }
 }
 
 impl Engine {
-    /// Finds all addresses and offsets in a client image. Any build but [`Image::SUPPORTED_BUILD`] must have the
-    /// same code wherever we rely on it.
     pub fn resolve(image: &Image) -> Result<Self, ResolveError> {
-        let build = image.timestamp();
-        if build != Image::SUPPORTED_BUILD {
-            return compatibility::resolve(image)
-                .map_err(|difference| ResolveError::UnknownBuild { build, difference });
-        }
         Self::find(&Code::scan(image, &Self::signatures())?)
     }
 }

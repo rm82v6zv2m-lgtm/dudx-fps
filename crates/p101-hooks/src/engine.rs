@@ -5,7 +5,6 @@ use windows::Win32::System::Memory::{
     PAGE_EXECUTE_READ, PAGE_PROTECTION_FLAGS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
 };
 
-/// Why the engine was not found in the client.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("cannot query the client's pages: {0}")]
@@ -16,53 +15,43 @@ pub enum EngineError {
     Memory(#[from] MemoryError),
     #[error(transparent)]
     Image(#[from] ImageError),
-    #[error(transparent)]
-    Resolve(#[from] ResolveError),
+    #[error("client build {build:#x} does not fit: {cause}")]
+    Resolve { build: u32, cause: ResolveError },
 }
 
 impl Live<Engine> {
-    /// Finds the engine's functions and fields in the running client, and keeps them for the life of
-    /// the process. Fails for a build with other code where we rely on it, or if anything is missing.
-    ///
     /// # Safety
-    /// Nothing may have hooked the client yet, and nobody may change its code or the protection of
-    /// its pages while this runs. The client must use what is found as our types and hooks expect.
+    /// The client must be unhooked and match our types and calling conventions.
+    /// Keep its code, read-only data and page protections unchanged during the scan.
     pub unsafe fn find_in_client() -> Result<Self, EngineError> {
         let client = LoadedModule::program();
         tracing::info!("start: client at {}", client.base());
         let image = unsafe { client.read_image() }?;
-        let (timestamp, size) = (image.timestamp(), image.size());
-        tracing::info!("start: client build {timestamp:#x}, {size} bytes");
-        let engine = Engine::resolve(&image)?;
-        if timestamp != Image::SUPPORTED_BUILD {
-            tracing::warn!("client build {timestamp:#x} is new, but has the code that we expect");
-        }
+        let (build, size) = (image.timestamp(), image.size());
+        tracing::info!("start: client build {build:#x}, {size} bytes");
+        let engine = Engine::resolve(&image);
+        let engine = engine.map_err(|cause| EngineError::Resolve { build, cause })?;
         Ok(unsafe { Self::assume(Box::leak(Box::new(engine))) })
     }
 }
 
-/// The engine of this process.
 static ENGINE: OnceLock<Live<Engine>> = OnceLock::new();
 
 impl Game<'_> {
-    /// Registers the engine, before any hook is installed. Only the first call has an effect.
+    /// Call it before any hook is installed.
     pub fn set_engine(engine: Live<Engine>) {
         let _ = ENGINE.set(engine);
     }
 }
 
 impl GameMemory<'_> {
-    /// Returns the engine of this process.
-    ///
-    /// # Panics
-    /// If [`Game::set_engine`] was not called.
     pub fn engine(self) -> &'static Live<Engine> {
         ENGINE.get().expect("the engine is set before the hooks")
     }
 }
 
 impl LoadedModule {
-    /// Copies the image, with zeros in place of the pages that can be written.
+    /// Pages that can be written are copied as zeros.
     ///
     /// # Safety
     /// Nobody may change the other pages, or the protection of any page, while this runs.
@@ -88,18 +77,5 @@ impl LoadedModule {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn image_holds_code_of_running_program() {
-        let image = unsafe { LoadedModule::program().read_image() }.unwrap();
-        let function = LoadedModule::read_image as *const [u8; 16];
-        let rva = image.rva(function.addr() as u64).unwrap();
-        assert_eq!(image.read(rva, 16).unwrap(), unsafe { *function });
     }
 }

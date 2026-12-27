@@ -1,10 +1,11 @@
 use super::DeviceVtable;
 use crate::{
-    DeviceError, SharedDevice,
+    DeviceError, HwndExt, SharedDevice,
     draw_thread::{
         FEATURE,
         draw_loop::{DrawLoop, StopReason},
     },
+    sprite::Sprites,
 };
 use p101_hooks::{ComMethodHook, HookError};
 use std::{ffi::c_void, mem::offset_of};
@@ -16,12 +17,10 @@ use windows::{
             IDirect3DDevice9,
         },
         System::Threading::GetCurrentThreadId,
-        UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetWindowThreadProcessId},
+        UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetWindowThreadProcessId},
     },
     core::{HRESULT, Interface},
 };
-
-pub(crate) const GAME_WINDOW_CLASS: &str = "Wizard Graphical Client";
 
 type CreateDevice = unsafe extern "system-unwind" fn(
     *mut c_void,
@@ -45,12 +44,10 @@ enum DeviceHookError {
     Device(#[from] DeviceError),
 }
 
-/// Hooks `CreateDevice` of the factory, unless performance_101 is shut down.
-///
 /// # Safety
 /// The factory must be null, or live and of a library that stays loaded.
 pub unsafe fn hook_device_creation(factory: *mut c_void) {
-    if factory.is_null() || FEATURE.is_closed() {
+    if factory.is_null() || (FEATURE.is_closed() && !Sprites::are_in_use()) {
         return;
     }
     FEATURE.run_guarded(|| {
@@ -60,10 +57,6 @@ pub unsafe fn hook_device_creation(factory: *mut c_void) {
     });
 }
 
-/// Ends the draw loop before the game makes a device, makes it without vsync and gives it our vtable.
-///
-/// # Safety
-/// As for the original.
 unsafe extern "system-unwind" fn create_device(
     factory: *mut c_void,
     adapter: u32,
@@ -82,6 +75,10 @@ unsafe extern "system-unwind" fn create_device(
         return create();
     }
     DrawLoop::stop("CreateDevice", StopReason::NewDevice);
+    Sprites::release_objects();
+    if FEATURE.is_closed() && !Sprites::are_in_use() {
+        return create();
+    }
     let result = unsafe { without_vsync("created", parameters, create) };
     if result.is_ok() {
         FEATURE.run_guarded(|| {
@@ -98,13 +95,10 @@ fn hook_device(device: &IDirect3DDevice9) -> Result<(), DeviceHookError> {
     Ok(DeviceVtable::install(&SharedDevice::new(device.clone())?)?)
 }
 
-/// Returns whether a new device will be the game's: it is for the game's window, and the window's thread
-/// makes it. An overlay's thread may make one for the window too. After a shutdown none is.
-///
 /// # Safety
 /// The parameters must be null or readable.
 unsafe fn is_of_game(window: HWND, parameters: *const D3DPRESENT_PARAMETERS) -> bool {
-    if parameters.is_null() || FEATURE.is_closed() {
+    if parameters.is_null() || (FEATURE.is_closed() && !Sprites::are_in_use()) {
         return false;
     }
     let device_window = unsafe { (&raw const (*parameters).hDeviceWindow).read_unaligned() };
@@ -115,20 +109,9 @@ unsafe fn is_of_game(window: HWND, parameters: *const D3DPRESENT_PARAMETERS) -> 
     };
     let window = unsafe { GetAncestor(window, GA_ROOT) };
     let threads = unsafe { [GetWindowThreadProcessId(window, None), GetCurrentThreadId()] };
-    has_game_window_class(window) && threads[0] == threads[1]
+    window.has_game_window_class() && threads[0] == threads[1]
 }
 
-pub fn has_game_window_class(window: HWND) -> bool {
-    let mut class = [0; 64];
-    let length = unsafe { GetClassNameW(window, &mut class) };
-    let class = class.into_iter().take(length as usize);
-    class.eq(GAME_WINDOW_CLASS.encode_utf16())
-}
-
-/// Runs a call that makes or resets the game's device, with vsync turned off in the parameters that it
-/// reads unless they ask for exclusive full screen. After the call the game finds its own interval in
-/// them again.
-///
 /// # Safety
 /// The parameters must be null or stay readable and writable during the call.
 pub unsafe fn without_vsync(

@@ -1,9 +1,13 @@
-//! Opens the log, finds the engine and starts all parts.
-
 use crate::{
     frame_hooks::FrameHooks,
+    mouse_look::MouseLook,
     overlay::{Overlay, UpdateNotice},
+    preview_speed::PreviewSpeed,
+    refresh_rate_limit::RefreshRateLimit,
+    settings::SettingsFile,
+    smooth_camera::SmoothCamera,
     split_hooks::SplitHooks,
+    text_speed::TextSpeed,
 };
 use p101_cuts::{CompiledShaderCache, Cuts};
 use p101_draw::DrawThread;
@@ -33,20 +37,18 @@ enum StartupError {
 pub struct Startup;
 
 impl Startup {
-    /// Starts everything, or requests a shutdown if that fails, and tells the player if the game is too new. After `ShuttingDown` one is requested already.
     pub fn run(session: &mut Session) {
         match Self::start(session) {
             Ok(()) | Err(StartupError::Hook(HookError::ShuttingDown)) => {}
             Err(error) => {
-                if matches!(error, StartupError::Engine(_)) {
-                    Self::log_failed_start("update notice", UpdateNotice::start());
+                if let StartupError::Engine(EngineError::Resolve { .. }) = error {
+                    UpdateNotice::show_during_shutdown(session);
                 }
                 Shutdown::request(error);
             }
         }
     }
 
-    /// Opens the log, finds the engine and starts all parts.
     fn start(session: &mut Session) -> Result<(), StartupError> {
         let folder = Self::open_log(session);
         let engine = unsafe { Live::find_in_client()? };
@@ -54,29 +56,34 @@ impl Startup {
         Ok(())
     }
 
-    /// Opens the log and returns its folder, in which everything else is saved too.
     fn open_log(session: &mut Session) -> PathBuf {
         let local = env::var_os("LOCALAPPDATA").map_or_else(env::temp_dir, PathBuf::from);
         let folder = local.join(PRODUCT);
         let (version, commit) = (env!("CARGO_PKG_VERSION"), env!("P101_COMMIT"));
-        session.open_log(&folder, commit);
+        let repository = env!("CARGO_PKG_REPOSITORY");
+        let platform = if LoadedModule::is_wine() {
+            ", under Wine"
+        } else {
+            ""
+        };
+        session.open_log(
+            &folder,
+            format_args!("start {commit}, {repository}{platform}"),
+        );
         let base = LoadedModule::own().base();
-        tracing::info!("start: {PRODUCT} {version}, commit {commit}, at {base}");
+        tracing::info!("start: {PRODUCT} {version}, commit {commit}{platform}, at {base}");
         folder
     }
 
-    /// Starts all parts, or returns an error if the hooks of the frame and of the split cannot be installed. Any
-    /// other part that fails is logged and left out, and requests a shutdown if some of its hooks are in place
-    /// already. If a shutdown is requested before the overlay starts, the overlay and the mirror stay off.
-    ///
-    /// The wait for the end of the draw loop is registered last, so that a shutdown runs it first: the draw thread
-    /// needs the mirror's plans until then.
+    /// The wait for the draw loop's end is registered last, so that a shutdown runs it first.
     pub fn start_parts(
         engine: Live<Engine>,
         folder: &Path,
         session: &mut Session,
     ) -> Result<(), HookError> {
         Game::set_engine(engine);
+        SettingsFile::init(folder);
+        RefreshRateLimit::init();
         let mut hooks = HookSet::default();
         FrameHooks::add_hooks(engine, &mut hooks)?;
         SplitHooks::add_hooks(engine, &mut hooks)?;
@@ -85,9 +92,13 @@ impl Startup {
         if Shutdown::is_requested() {
             return Ok(());
         }
+        Self::log_failed_start("mouse look", MouseLook::start(engine));
+        Self::log_failed_start("preview speed", PreviewSpeed::start(engine));
+        Self::log_failed_start("smooth camera", SmoothCamera::start(engine));
+        Self::log_failed_start("text speed", TextSpeed::start(engine));
         let shaders = CompiledShaderCache::start(folder.join("shaders"), session);
         Self::log_failed_start("shader cache", shaders);
-        Self::log_failed_start("overlay", Overlay::start(folder.into(), session));
+        Self::log_failed_start("overlay", Overlay::start(session));
         Self::log_failed_start("mirror", Self::start_mirror(engine, session));
         session.on_shutdown(DrawThread::wait_for_loop_end);
         if !Shutdown::is_requested() {
@@ -96,8 +107,6 @@ impl Startup {
         Ok(())
     }
 
-    /// Starts the mirror and the extraction, which feeds it, then the cut that needs the hooks of the
-    /// extraction.
     fn start_mirror(engine: Live<Engine>, session: &mut Session) -> Result<(), StartupError> {
         let (stream, receiver) = StreamSender::channel();
         let (mirror_thread, plans) = LiveMirror::start(receiver, session)?;

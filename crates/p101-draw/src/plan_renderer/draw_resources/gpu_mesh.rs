@@ -4,11 +4,9 @@ use crate::{
     plan_renderer::DrawEncoder,
 };
 use p101_mirror::plan::{PlannedDraw, SkinMatrix};
-use p101_scene::stream::{NodeId, Primitive};
+use p101_scene::stream::NodeId;
 use std::range::Range;
-use windows::Win32::Graphics::Direct3D9::{D3DPT_TRIANGLELIST, D3DPT_TRIANGLESTRIP};
 
-/// What a [`GpuMesh`] is made from: a version of a mesh, for a shader with room for so many bones.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MeshKey {
     pub mesh: NodeId,
@@ -16,17 +14,14 @@ pub struct MeshKey {
     pub max_bones: usize,
 }
 
-/// A mesh on the device and the commands that draw it.
 pub struct GpuMesh {
     draw_calls: Vec<DrawCall>,
     declaration: SetVertexDeclaration,
     vertices: SetStreamSource,
     indices: SetIndices,
-    /// Keeps the objects that the commands name.
     _resources: MeshResources,
 }
 
-/// The objects that a mesh is drawn from. Several meshes may share them.
 #[derive(Clone)]
 pub struct MeshResources {
     pub declaration: Resource,
@@ -34,19 +29,9 @@ pub struct MeshResources {
     pub indices: Resource,
 }
 
-/// A draw call for one submesh or several, and the bones of the mesh that it needs.
 pub struct DrawCall {
     pub bones: Range<usize>,
     pub command: DrawIndexedPrimitive,
-}
-
-/// Returns Direct3D's number of a kind of primitive.
-pub fn primitive_type(primitive: Primitive) -> u32 {
-    let primitive_type = match primitive {
-        Primitive::TriangleList => D3DPT_TRIANGLELIST,
-        Primitive::TriangleStrip => D3DPT_TRIANGLESTRIP,
-    };
-    primitive_type.0 as u32
 }
 
 impl MeshKey {
@@ -79,8 +64,7 @@ impl GpuMesh {
         }
     }
 
-    /// Encodes the draw calls, each with its bones. [`bind`](GpuPipelineState::bind) and
-    /// [`bind_constants`](GpuPipelineState::bind_constants) must come first.
+    /// The pipeline state's `bind` and `bind_constants` must come first.
     pub fn draw(
         &self,
         pipeline_state: &GpuPipelineState,

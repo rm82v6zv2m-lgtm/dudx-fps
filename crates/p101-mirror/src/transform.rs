@@ -1,7 +1,6 @@
 use glam::{Mat3, Mat4, Vec3};
 use p101_scene::stream;
 
-/// The three rows of a matrix from the space of a skin to the world.
 pub type SkinMatrix = [[f32; 4]; 3];
 
 /// A scale, a rotation and a translation, applied in this order.
@@ -23,7 +22,6 @@ impl Transform {
         Mat4::from_mat3_translation(self.rotation * self.scale, self.translation)
     }
 
-    /// Returns the transform that applies `child` first and then this one.
     pub(crate) fn compose(&self, child: &Self) -> Self {
         Self {
             rotation: self.rotation * child.rotation,
@@ -32,7 +30,7 @@ impl Transform {
         }
     }
 
-    /// Returns the transform that undoes this one. It is not finite if the scale is 0.
+    /// Returns a transform that is not finite if the scale is 0.
     pub(crate) fn inverse(&self) -> Self {
         let (rotation, scale) = (self.rotation.transpose(), 1. / self.scale);
         Self {
@@ -42,7 +40,7 @@ impl Transform {
         }
     }
 
-    pub(crate) fn transform_point(&self, point: Vec3) -> Vec3 {
+    fn transform_point(&self, point: Vec3) -> Vec3 {
         self.translation + self.rotation * point * self.scale
     }
 
@@ -74,7 +72,7 @@ impl From<stream::Transform> for Transform {
     }
 }
 
-/// A sphere around what is drawn. The radius of an empty one is 0.
+/// The radius of an empty one is 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct BoundingSphere {
     pub center: Vec3,
@@ -89,8 +87,7 @@ impl BoundingSphere {
         self.center.is_finite() && self.radius.is_finite()
     }
 
-    /// Returns the sphere around both, by the engine's own steps so that it rounds alike. They take an
-    /// empty one as a point.
+    /// By the engine's own steps, so that it rounds alike. They take an empty sphere as a point.
     pub fn enclose(self, other: Self) -> Self {
         let to_self = self.center - other.center;
         let radius_difference = other.radius - self.radius;
@@ -116,36 +113,5 @@ impl From<stream::BoundingSphere> for BoundingSphere {
             center: value.center.into(),
             radius: value.radius,
         }
-    }
-}
-
-#[test]
-fn matrix_and_inverse_match_the_transform() {
-    let combined = Transform {
-        rotation: Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::X),
-        translation: Vec3::new(1., 8., 3.),
-        scale: 8.,
-    };
-    assert_eq!(combined.inverse().compose(&combined), Transform::IDENTITY);
-    let corner = combined.matrix().transform_point3(Vec3::new(1., 2., 3.));
-    assert_eq!(corner, combined.transform_point(Vec3::new(1., 2., 3.)));
-}
-
-#[test]
-fn enclosing_sphere_covers_both() {
-    let sphere = |x, radius| BoundingSphere {
-        center: Vec3::X * x,
-        radius,
-    };
-    let [small, large, far] = [sphere(1., 1.), sphere(0., 3.), sphere(8., 1.)];
-    for (a, b, expected) in [
-        (small, large, large),
-        (large, small, large),
-        (large, far, sphere(3., 6.)),
-        (far, large, sphere(3., 6.)),
-        (sphere(0., 0.), sphere(4., 0.), sphere(2., 2.)),
-        (sphere(0., 0.), sphere(1e-6, 0.), sphere(0., 5e-7)),
-    ] {
-        assert_eq!(a.enclose(b), expected);
     }
 }

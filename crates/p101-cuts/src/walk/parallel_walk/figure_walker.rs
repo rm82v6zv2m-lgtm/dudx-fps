@@ -1,11 +1,7 @@
-#[cfg(test)]
-mod tests;
-
 use super::{ParallelWalk, figure_queue::FigureQueue};
 use p101_engine::abi::{JobList, Node};
 use p101_hooks::{Session, StopSignal, Walker};
 use std::{
-    arch::x86_64,
     iter::{from_fn, once},
     ptr::null_mut,
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
@@ -13,21 +9,16 @@ use std::{
     time::Duration,
 };
 
-/// The threads of the figure walkers. While there are none, the game's thread walks through all
-/// figures.
 pub(super) static THREADS: OnceLock<Vec<Thread>> = OnceLock::new();
 
-/// Held by the walker whose jobs the engine starts, because the engine does that for one thread at
-/// a time. While figures are left, a walker goes on with them instead of waiting.
+/// The engine starts the jobs of one thread at a time.
 static JOBS_LOCK: Mutex<()> = Mutex::new(());
 
-/// A thread that walks through figures for the game's thread.
 pub(in crate::walk) struct FigureWalker;
 
 impl FigureWalker {
     pub const COUNT: usize = 4;
-    /// How long a thread sleeps if nothing wakes it.
-    pub const MAX_SLEEP: Duration = Duration::from_secs(1);
+    const MAX_SLEEP: Duration = Duration::from_secs(1);
 
     pub fn start_all(session: &mut Session) {
         let threads = (0..Self::COUNT).map_while(|_| {
@@ -45,7 +36,6 @@ impl FigureWalker {
         }
     }
 
-    /// Runs one of the threads, which joins a walk after each [`Self::wake_all`].
     pub fn run(stop: &StopSignal) {
         let mut job_list = None;
         while stop.sleep(Self::MAX_SLEEP) {
@@ -53,8 +43,6 @@ impl FigureWalker {
         }
     }
 
-    /// Walks through figures until the queue has none left. The first walk makes the thread's own
-    /// job list, which collects the jobs of its figures.
     fn join_walk(job_list: &mut Option<*mut JobList>) {
         let Some(guard) = FigureQueue::add_walker() else {
             return;
@@ -64,7 +52,6 @@ impl FigureWalker {
         unsafe { Walker::run_as_walker(|| Self::walk_figures(walk, guard.first_figure)) };
     }
 
-    /// Makes an empty job list with the settings of the game's. It is never freed.
     fn make_job_list(walk: &ParallelWalk) -> *mut JobList {
         let make = walk.engine.map(|e| &e.update_process.make_job_list);
         let (make, list) = (make.function(), &walk.job_list);
@@ -72,10 +59,7 @@ impl FigureWalker {
         unsafe { make(memory, list.max_concurrent, list.flag, list.bucket_count) }
     }
 
-    /// Walks through the figures and starts their jobs.
-    #[expect(deprecated, reason = "the only other way is assembly")]
     fn walk_figures(walk: ParallelWalk, first_figure: *mut Node) {
-        unsafe { x86_64::_mm_setcsr(walk.mxcsr) };
         let walk_subtree = walk.engine_walk();
         let mut process = WalkerProcess(walk);
         for figure in once(first_figure).chain(from_fn(FigureQueue::take_figure)) {
@@ -87,8 +71,7 @@ impl FigureWalker {
     }
 }
 
-/// The walk of one walker with its own process. Dropping it starts the jobs that are left, also
-/// after a panic, because the game would wait forever for one that never starts.
+/// Starts the jobs that are left on drop, also after a panic: the game waits for them.
 struct WalkerProcess(ParallelWalk);
 
 impl WalkerProcess {

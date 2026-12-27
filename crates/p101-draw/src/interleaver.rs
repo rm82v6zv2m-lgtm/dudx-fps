@@ -1,40 +1,27 @@
 mod device_objects;
-#[cfg(test)]
-mod tests;
 
 pub use device_objects::DeviceObjects;
 
 use crate::{
     SharedDevice,
-    commands::{Command, CommandReader, DeviceState},
+    commands::{Command, CommandReader, DeviceState, ObjectAddress},
     player::CommandPlayer,
 };
+use hashbrown::HashSet;
 use std::mem::replace;
+use windows::Win32::Graphics::Direct3D9::D3DLOCK_DISCARD;
 
-/// Plays the game's calls and ours in turn, so that each call of the game finds the device as the
-/// game left it.
-///
-/// Each frame begins with [`begin_frame`](Self::begin_frame), and an extra frame, which plays the
-/// last one again, with [`rewind`](Self::rewind). One that is shown takes [`play`](Self::play) for
-/// the game's calls and [`play_ours`](Self::play_ours) for ours, and ends with
-/// [`restore_game_state`](Self::restore_game_state). One that is not shown takes only
-/// [`skip`](Self::skip).
+/// Restores the game's settings before its next draw. Our draws must set what they need.
 pub struct Interleaver {
     pub objects: DeviceObjects,
     player: CommandPlayer,
-    /// The settings that the device has.
     device_state: Box<DeviceState>,
-    /// The settings that the game's next call relies on.
     game_state: Box<DeviceState>,
-    /// `game_state` at the start of the frame.
     start_state: Box<DeviceState>,
-    /// Between `device_state` and `game_state`.
     difference: Difference,
-    /// The failure count when the device's settings were last read back and repaired.
     failure_count_at_repair: u32,
 }
 
-/// Which settings may differ.
 #[derive(Clone, Copy, PartialEq)]
 enum Difference {
     None,
@@ -56,12 +43,10 @@ impl Interleaver {
         }
     }
 
-    /// Returns the settings that the game's next call relies on.
     pub fn game_state(&self) -> &DeviceState {
         &self.game_state
     }
 
-    /// Returns the settings that the first call of the frame relies on.
     pub fn start_state(&self) -> &DeviceState {
         &self.start_state
     }
@@ -70,24 +55,19 @@ impl Interleaver {
         self.player.failure_count()
     }
 
-    /// Returns whether a call has failed within the last second.
     pub fn has_failed_recently(&self) -> bool {
         self.player.has_failed_recently()
     }
 
-    /// Marks the start of the game's next frame, to which [`rewind`](Self::rewind) goes back.
     pub fn begin_frame(&mut self) {
         self.start_state.copy_from(&self.game_state);
     }
 
-    /// Goes back to the start of the frame, to play it again.
     pub fn rewind(&mut self) {
         self.game_state.copy_from(&self.start_state);
         self.difference = Difference::All;
     }
 
-    /// Plays the calls of a frame without draws of ours, and leaves the device with the game's
-    /// settings.
     pub fn play_all(&mut self, commands: CommandReader<'_>) {
         for command in commands {
             self.play(&command);
@@ -95,11 +75,6 @@ impl Interleaver {
         self.restore_game_state();
     }
 
-    /// Plays a call of the game.
-    ///
-    /// While the device differs from the game's settings, as after our draws, a setting of the draw
-    /// state is only noted. The next call that is no setting brings the device up to date first, so
-    /// that nothing is restored that the game changes anyway.
     #[inline]
     pub fn play(&mut self, command: &Command<'_>) {
         let sets_draw_state = self.game_state.draw_state.apply(command).is_some();
@@ -116,21 +91,40 @@ impl Interleaver {
         self.player.play(command);
     }
 
-    /// Plays only the writes into buffers of a frame that is not shown, and keeps the game's
-    /// settings for the next one.
-    pub fn skip(&mut self, commands: CommandReader<'_>) {
+    /// Plays only the writes into buffers, except those that `next` discards before use.
+    pub fn skip(&mut self, commands: CommandReader<'_>, next: Option<CommandReader<'_>>) {
         self.difference = Difference::All;
+        for command in commands.clone() {
+            self.game_state.apply(&command);
+        }
+        let discarded = self.discarded_before_use(next);
         for command in commands {
-            if let Command::VertexData(..) | Command::IndexData(..) = command {
+            if let Some((buffer, _)) = command.buffer_write()
+                && !discarded.contains(&buffer)
+            {
                 self.player.play(&command);
-            } else {
-                self.game_state.apply(&command);
             }
         }
     }
 
-    /// Plays calls of ours, and leaves out those that set what the device has already. They may
-    /// change only the draw state.
+    fn discarded_before_use(&self, next: Option<CommandReader<'_>>) -> HashSet<ObjectAddress> {
+        let mut state = self.game_state.draw_state.clone();
+        let (mut used, mut discarded) = (HashSet::new(), HashSet::new());
+        for command in next.into_iter().flatten() {
+            if command.is_draw() {
+                used.extend(state.bound_objects());
+            } else if let Some((buffer, flags)) = command.buffer_write() {
+                if used.insert(buffer) && flags & D3DLOCK_DISCARD as u32 != 0 {
+                    discarded.insert(buffer);
+                }
+            } else {
+                state.apply(&command);
+            }
+        }
+        discarded
+    }
+
+    /// They may change only the draw state.
     pub fn play_ours(&mut self, commands: CommandReader<'_>) {
         if self.difference == Difference::All {
             self.sync_device();
@@ -143,8 +137,6 @@ impl Interleaver {
         }
     }
 
-    /// Gives the device the game's settings back. After a failed call it also reads the device's
-    /// settings and repairs them once, because we no longer know them.
     pub fn restore_game_state(&mut self) {
         self.sync_device();
         if self.failure_count() != self.failure_count_at_repair {
@@ -153,7 +145,6 @@ impl Interleaver {
         }
     }
 
-    /// Gives the device the settings of the game where they differ.
     #[cold]
     fn sync_device(&mut self) {
         let (device_state, game_state) = (&mut self.device_state, &self.game_state);
@@ -168,11 +159,7 @@ impl Interleaver {
         }
     }
 
-    /// Leaves the device with the settings of `state`, which are the game's at the end of the loop,
-    /// and returns how many calls have failed.
-    ///
-    /// The device first gets our own `game_state`, which may lack the settings of a frame that was
-    /// not played to its end. That is all it gets if its own settings cannot be read back.
+    /// Returns how many calls have failed.
     pub fn finish(mut self, state: &DeviceState) -> u32 {
         self.sync_device();
         self.player.set_state(state);

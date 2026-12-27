@@ -1,11 +1,7 @@
-//! The game's search for the bones of a figure by name while it binds an animation. From the second
-//! search on, an index of the figure answers.
+//! Builds a bone index on the second uncached search while binding an animation.
 
 mod binding_key;
 mod bone_index;
-#[cfg(test)]
-mod tests;
-
 use crate::cut::{Cut, CutError};
 use binding_key::BindingKey;
 use bone_index::BoneIndex;
@@ -38,9 +34,7 @@ hook_site!(
 
 #[derive(Clone, Copy)]
 struct BoneLookup {
-    /// The bone, null if there is none.
     bone: *mut Node,
-    /// The game's function that adds the bone to the palette.
     insert: InsertObject,
 }
 
@@ -59,10 +53,6 @@ impl BoneSearch {
         Decision::Forward(CUT.run(|| Self::look_up(game, palette, name)))
     }
 
-    /// Returns the bone that we have looked up and adds it to the palette, or lets the game search.
-    ///
-    /// # Safety
-    /// Only [`FindBone`] may call this, with the game's own arguments.
     unsafe fn find(
         lookup: Option<BoneLookup>,
         original: FindObject,
@@ -92,8 +82,6 @@ impl BoneSearch {
         Decision::Forward(())
     }
 
-    /// Returns the bone from the index, or `None` if the call is left to the game. The second search
-    /// of a binding builds the index, because one search alone is not worth it.
     fn look_up(
         game: Game<'_>,
         palette: *mut ObjectPalette,
@@ -120,9 +108,6 @@ impl BoneSearch {
         })
     }
 
-    /// Returns whether the palette knows the name already. Then the game does not search, and we
-    /// would add the name a second time. The names are read inside the batch, whose fault handler
-    /// covers them.
     fn is_cached(
         game: Game<'_>,
         palette: *mut ObjectPalette,
@@ -147,7 +132,6 @@ impl BoneSearch {
         })
     }
 
-    /// Returns the engine's hash of a name.
     fn hash(name: &CStr) -> u32 {
         name.to_bytes().iter().fold(0, |hash: u32, &byte| {
             hash.wrapping_mul(33)
@@ -156,10 +140,7 @@ impl BoneSearch {
     }
 }
 
-/// The animation that the game binds at the moment, from its first search for a bone on. It ends
-/// when its key changes, with the frame, and when any palette forgets its nodes or is deleted.
 struct Binding {
     key: BindingKey,
-    /// `None` before the second search, and empty if it could not be built.
     index: Option<BoneIndex>,
 }

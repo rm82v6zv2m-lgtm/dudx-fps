@@ -1,32 +1,30 @@
 use glam::IVec2;
-use p101_draw::has_game_window_class;
+use p101_draw::HwndExt;
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::ClientToScreen,
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
 };
 
-/// The game's window, and the area in it where the overlay may lie. Lengths are in pixels.
 pub struct GameWindow {
     pub handle: HWND,
-    /// The upper left corner of the game's picture, on the screen.
+    /// Of the game's picture, in pixels of the screen.
     pub corner: IVec2,
-    /// The upper left corner of the area, on the screen.
+    pub client_size: IVec2,
     pub area_corner: IVec2,
     pub area_size: IVec2,
-    /// How much larger the overlay is drawn than at 96 DPI and a height of 1080. At least 1.
+    /// Relative to 96 DPI and a height of 1080. At least 1.
     pub scale: f32,
 }
 
 impl GameWindow {
     const MARGIN: f32 = 8.0;
 
-    /// Returns the game's window, or `None` if it is not in front.
     pub fn in_foreground() -> Option<Self> {
         let handle = unsafe { GetForegroundWindow() };
         let mut process_id = 0;
         unsafe { GetWindowThreadProcessId(handle, Some(&mut process_id)) };
-        let is_game = process_id == std::process::id() && has_game_window_class(handle);
+        let is_game = process_id == std::process::id() && handle.has_game_window_class();
         if !is_game || unsafe { IsIconic(handle) }.as_bool() {
             return None;
         }
@@ -42,6 +40,7 @@ impl GameWindow {
         Some(Self {
             handle,
             corner,
+            client_size: IVec2::new(client_area.right, client_area.bottom),
             area_corner: corner + margin,
             area_size: IVec2::new(client_area.right, client_area.bottom) - 2 * margin,
             scale,

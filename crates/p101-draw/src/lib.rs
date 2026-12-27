@@ -1,9 +1,3 @@
-//! The draw thread: it plays the game's Direct3D calls of a frame, draws our part of the world from the
-//! mirror's frame plan in between, and presents the frame.
-//!
-//! [`DrawThread`] is what the host calls; its module says how the game's thread and the draw thread work
-//! together. [`world_split`](p101_scene::world_split) says who draws what.
-
 mod buffer;
 mod commands;
 mod device;
@@ -14,11 +8,18 @@ mod player;
 mod present_counts;
 mod refreshes;
 mod saved_state;
-#[cfg(feature = "testing")]
-pub mod testing;
+mod sprite;
+#[cfg(test)]
+mod testing;
+mod window;
 
-pub use draw_thread::{DrawThread, Marker, has_game_window_class};
+pub use draw_thread::{DrawThread, Marker};
 pub use present_counts::PresentCounts;
-pub use refreshes::refresh_rate;
+pub use sprite::SpriteSlot;
+pub use window::HwndExt;
 
 use device::{DeviceError, SharedDevice};
+use std::sync::atomic::AtomicBool;
+
+pub static IS_LIMITED_TO_REFRESH_RATE: AtomicBool = AtomicBool::new(false);
+pub static SHOWS_NOTICE_IN_GAME: AtomicBool = AtomicBool::new(false);

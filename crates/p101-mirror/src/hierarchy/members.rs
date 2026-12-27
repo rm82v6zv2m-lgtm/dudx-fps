@@ -11,15 +11,13 @@ use std::{
 pub(super) struct GroupMember {
     pub id: NodeId,
     pub parent_entry: Option<usize>,
-    /// The entry of the outermost unit that contains this node, or its own.
     pub unit_entry: usize,
 }
 
-/// The ancestors of a group's first own node, then its own nodes in traversal order.
 pub(super) struct GroupMembers {
     pub key: NodeId,
     members: Vec<GroupMember>,
-    subtree_ends: Vec<usize>,
+    pub subtrees: Subtrees,
     ancestor_count: usize,
 }
 
@@ -32,8 +30,6 @@ impl Deref for GroupMembers {
 }
 
 impl GroupMembers {
-    /// Lists these nodes after copies of all ancestors of the first. So the parent of each member is
-    /// the one before it or above that one.
     pub fn new(own_nodes: &[UngroupedNode], tree: &NodeTree) -> Self {
         let key = own_nodes[0].id;
         let mut ids: Vec<_> = tree.ancestors(key).collect();
@@ -63,22 +59,16 @@ impl GroupMembers {
         }
         Self {
             key,
-            subtree_ends: subtree_ends(members.iter().map(|member| member.parent_entry)),
+            subtrees: Subtrees::new(members.iter().map(|member| member.parent_entry)),
             members,
             ancestor_count,
         }
     }
 
-    pub fn subtree(&self, entry: usize) -> Range<usize> {
-        entry..self.subtree_ends[entry]
-    }
-
-    /// Returns the entries of its own nodes.
     pub fn own_range(&self) -> Range<usize> {
         self.ancestor_count..self.members.len()
     }
 
-    /// Returns the entry of a node, or `None` if it is not in this group.
     pub fn find(&self, tree: &NodeTree, id: NodeId) -> Option<usize> {
         match tree.get(id)?.location {
             NodeLocation::Group { key, entry } if key == self.key => Some(entry),
@@ -90,15 +80,24 @@ impl GroupMembers {
     }
 }
 
-/// Returns the end of each node's subtree, from the parents of nodes in traversal order.
-pub(super) fn subtree_ends(
-    parents: impl DoubleEndedIterator<Item = Option<usize>> + ExactSizeIterator,
-) -> Vec<usize> {
-    let mut ends: Vec<_> = (1..=parents.len()).collect();
-    for (index, parent) in parents.enumerate().rev() {
-        if let Some(parent) = parent {
-            ends[parent] = ends[parent].max(ends[index]);
+/// The end of each node's subtree in a list that is in traversal order.
+#[derive(Default)]
+pub(super) struct Subtrees(Vec<usize>);
+
+impl Subtrees {
+    pub fn new(
+        parents: impl DoubleEndedIterator<Item = Option<usize>> + ExactSizeIterator,
+    ) -> Self {
+        let mut ends: Vec<_> = (1..=parents.len()).collect();
+        for (index, parent) in parents.enumerate().rev() {
+            if let Some(parent) = parent {
+                ends[parent] = ends[parent].max(ends[index]);
+            }
         }
+        Self(ends)
     }
-    ends
+
+    pub fn range(&self, root: usize) -> Range<usize> {
+        root..self.0[root]
+    }
 }

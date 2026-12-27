@@ -1,32 +1,28 @@
 use super::{
-    IS_DECK,
     canvas::{Canvas, CanvasStyle},
     game_window::GameWindow,
 };
 use glam::IVec2;
+use p101_hooks::LoadedModule;
 use std::time::{Duration, Instant};
 use windows::{
     Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
     core::{Result, w},
 };
 
-/// A partly transparent window that never takes the focus and lets the mouse through.
 pub struct LayeredWindow {
     handle: HWND,
     style: &'static CanvasStyle,
     canvas: Canvas,
-    /// `None` until the canvas is shown for the first time.
+    is_sprite: bool,
+    sprite_area: Option<[IVec2; 3]>,
     last_background_check: Option<Instant>,
-    /// When the picture was last drawn. `None` until it is for the first time.
-    last_redraw: Option<Instant>,
 }
 
 impl LayeredWindow {
-    /// The least time between two pictures of an animated window that differ in nothing else.
-    const REDRAW_PERIOD: Duration = Duration::from_millis(if IS_DECK { 250 } else { 0 });
-
     pub fn new(style: &'static CanvasStyle) -> Result<Self> {
-        let canvas = Canvas::new(style, 1.0)?;
+        let is_sprite = LoadedModule::is_wine();
+        let canvas = Canvas::new(style, 1.0, is_sprite)?;
         let flags =
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         let (class, name) = (w!("STATIC"), w!("performance_101 overlay"));
@@ -39,8 +35,9 @@ impl LayeredWindow {
             handle,
             style,
             canvas,
+            is_sprite,
+            sprite_area: None,
             last_background_check: None,
-            last_redraw: None,
         })
     }
 
@@ -52,17 +49,24 @@ impl LayeredWindow {
         self.canvas.size()
     }
 
-    /// Changes the scale if it is new. What the screen shows stays until the next [`Self::show`].
+    pub fn is_visible(&self) -> bool {
+        if self.is_sprite {
+            return self.style.slot.is_drawn();
+        }
+        unsafe { IsWindowVisible(self.handle) }.as_bool()
+    }
+
+    /// What the screen shows stays until the next [`Self::show`].
     pub fn set_scale(&mut self, scale: f32) -> Result<()> {
         if self.canvas.scale() != scale {
-            self.canvas = Canvas::new(self.style, scale)?;
+            self.canvas = Canvas::new(self.style, scale, self.is_sprite)?;
+            self.sprite_area = None;
             self.last_background_check = None;
         }
         Ok(())
     }
 
-    /// Checks how bright the game is behind the window, unless it did so a moment ago. Returns whether the
-    /// window has to be drawn again for it. On the Deck it never looks, and the canvas has a dark backdrop instead.
+    /// Returns whether the window has to be drawn again.
     fn adapt_to_background(&mut self, game_window: &GameWindow, corner: IVec2) -> bool {
         const PERIOD: Duration = Duration::from_millis(30);
         let is_recent = |last: Instant| last.elapsed() < PERIOD;
@@ -70,9 +74,6 @@ impl LayeredWindow {
             return false;
         }
         self.last_background_check = Some(Instant::now());
-        if IS_DECK {
-            return false;
-        }
         let background = unsafe { GetDCEx(Some(game_window.handle), None, DCX_CACHE) };
         let corner_in_game = corner - game_window.corner;
         let has_changed = self.canvas.adapt_to_background(background, corner_in_game);
@@ -80,33 +81,64 @@ impl LayeredWindow {
         has_changed
     }
 
-    pub fn hide(&self) {
+    pub fn hide(&mut self) {
+        if self.is_sprite {
+            if self.sprite_area.take().is_some() {
+                self.style.slot.hide();
+                let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE;
+                let _ = unsafe { SetWindowPos(self.handle, None, 0, 0, 0, 0, flags) };
+            }
+            return;
+        }
         let _ = unsafe { ShowWindow(self.handle, SW_HIDE) };
     }
 
-    /// Shows the window at this corner. Calls `draw` only if the window has to be drawn again.
     pub fn show(
         &mut self,
         game_window: &GameWindow,
         corner: IVec2,
         draw: impl FnOnce(&mut Canvas),
     ) -> Result<()> {
-        let is_hidden = !unsafe { IsWindowVisible(self.handle) }.as_bool();
-        let is_new = is_hidden || self.last_background_check.is_none();
+        if self.is_sprite {
+            return self.show_sprite(game_window, corner, draw);
+        }
+        let is_new = !self.is_visible() || self.last_background_check.is_none();
         let has_adapted = self.adapt_to_background(game_window, corner);
         let mut area = RECT::default();
         unsafe { GetWindowRect(self.handle, &mut area)? };
         let has_moved = IVec2::new(area.left, area.top) != corner;
-        let is_recent = |last: Instant| last.elapsed() < Self::REDRAW_PERIOD;
-        let is_due = self.style.is_animated && !self.last_redraw.is_some_and(is_recent);
-        if is_new || has_moved || has_adapted || is_due {
-            self.last_redraw = Some(Instant::now());
+        if is_new || has_moved || has_adapted || self.style.is_animated {
             self.canvas.redraw(draw);
             self.present(corner)?;
         }
         if is_new {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
             unsafe { SetWindowPos(self.handle, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)? };
+        }
+        Ok(())
+    }
+
+    fn show_sprite(
+        &mut self,
+        game: &GameWindow,
+        corner: IVec2,
+        draw: impl FnOnce(&mut Canvas),
+    ) -> Result<()> {
+        let size = self.size();
+        let area = [corner, game.corner, game.client_size];
+        let has_moved = self.sprite_area.replace(area) != Some(area);
+        if has_moved {
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+            unsafe { SetWindowPos(self.handle, None, corner.x, corner.y, size.x, size.y, flags)? };
+        }
+        if has_moved || self.style.is_animated {
+            self.canvas.redraw(draw);
+            let client_size = game.client_size.max(IVec2::ONE).as_vec2();
+            let share = |point: IVec2| (point - game.corner).as_vec2() / client_size;
+            let ([left, top], [right, bottom]) =
+                (share(corner).into(), share(corner + size).into());
+            let area = [left, top, right, bottom];
+            self.canvas.show_sprite(self.style.slot, area);
         }
         Ok(())
     }
@@ -137,6 +169,9 @@ impl LayeredWindow {
 
 impl Drop for LayeredWindow {
     fn drop(&mut self) {
+        if self.is_sprite {
+            self.style.slot.hide();
+        }
         let _ = unsafe { DestroyWindow(self.handle) };
     }
 }

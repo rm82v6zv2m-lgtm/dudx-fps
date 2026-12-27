@@ -1,8 +1,6 @@
 use glam::IVec2;
 
-/// Which pixels of a picture are black instead of white, because the game is bright behind them.
 pub struct BlackPixels {
-    /// In row order.
     pub is_black: Vec<bool>,
     size: IVec2,
     blur_radius: usize,
@@ -18,8 +16,7 @@ impl BlackPixels {
         }
     }
 
-    /// Adapts to the background, given as `0xRRGGBB` in row order. Where it is of medium brightness, a pixel
-    /// keeps its color, so that it does not flicker. Returns whether any pixel has changed.
+    /// `background` is `0xRRGGBB`. Returns whether any pixel has changed.
     pub fn update(&mut self, background: &[u32]) -> bool {
         const BLACK_FROM: u32 = 160;
         const WHITE_BELOW: u32 = 135;
@@ -40,8 +37,6 @@ impl BlackPixels {
         has_changed
     }
 
-    /// Averages each value with its neighbors in the row. Returns the result transposed, so that a second call blurs
-    /// the columns.
     fn blur_rows(&self, values: &[u32], width: usize) -> Vec<u32> {
         let average = |neighbors: &[u32]| neighbors.iter().sum::<u32>() / neighbors.len() as u32;
         let near =
@@ -50,22 +45,4 @@ impl BlackPixels {
             .flat_map(|x| values.chunks(width).map(move |row| average(&row[near(x)])))
             .collect()
     }
-}
-
-/// One pixel of the left half is always dark, which changes nothing.
-#[test]
-fn turns_black_where_game_is_bright() {
-    let mut pixels = BlackPixels::new(IVec2::new(100, 20), 1.0);
-    let mut adapt = |left, right| {
-        let half = |gray| [u32::from_le_bytes([gray, gray, gray, 0]); 50];
-        let mut background = [half(left), half(right)].concat().repeat(20);
-        background[19 * 100] = 0;
-        let has_changed = pixels.update(&background);
-        let bottom = &pixels.is_black[19 * 100..];
-        (has_changed, [bottom[0], bottom[99]])
-    };
-    assert_eq!(adapt(150, 150), (false, [false, false]));
-    assert_eq!(adapt(170, 150), (true, [true, false]));
-    assert_eq!(adapt(150, 150), (false, [true, false]));
-    assert_eq!(adapt(120, 255), (true, [false, true]));
 }

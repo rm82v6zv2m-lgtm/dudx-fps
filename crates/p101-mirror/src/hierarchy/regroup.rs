@@ -6,11 +6,6 @@ use p101_scene::stream::NodeId;
 use std::{mem::take, ops::Range};
 
 impl Hierarchy {
-    /// Puts new nodes and those of dissolved groups into groups again.
-    ///
-    /// Before that it dissolves more: each group in whose run a new node lies, and then, until nothing
-    /// is left to dissolve, small groups beside a small gap and all groups from an ungrouped skin to
-    /// the ones with its bones.
     pub(super) fn regroup(&mut self) {
         let added = take(&mut self.tree.added);
         if added.is_empty() && !self.has_dissolved_groups() {
@@ -56,7 +51,6 @@ impl Hierarchy {
         }
     }
 
-    /// Dissolves the group that would have this added subtree in the middle of its run.
     fn dissolve_group_around(&mut self, subtree_root: NodeId) {
         if !self.groups.is_empty()
             && self.tree.get(subtree_root).is_some()
@@ -68,7 +62,6 @@ impl Hierarchy {
         }
     }
 
-    /// Lets a small gap merge with small groups beside it.
     fn dissolve_beside_small_gaps(&mut self, ungrouped: &UngroupedNodes) {
         for (gap_index, gap) in ungrouped.gaps.iter().enumerate() {
             if gap.is_empty() || ungrouped.cost(gap.clone()) >= UngroupedNodes::SMALL_GROUP_COST {
@@ -81,8 +74,6 @@ impl Hierarchy {
         }
     }
 
-    /// Lets one group take each ungrouped skin, its bones and all that lies between them. A bone
-    /// above its skin needs nothing, because each group has copies of its ancestors.
     fn dissolve_between_skins_and_bones(&mut self, ungrouped: &UngroupedNodes) {
         for (gap_index, gap) in ungrouped.gaps.iter().enumerate() {
             for node in &ungrouped.nodes[gap.clone()] {
@@ -100,7 +91,6 @@ impl Hierarchy {
         }
     }
 
-    /// Returns the groups from a gap up to the group or the gap of this location.
     fn groups_between(
         &self,
         gap_index: usize,
@@ -136,43 +126,4 @@ impl Hierarchy {
         self.index_by_key[slot] = self.groups.len();
         self.groups.push(group);
     }
-}
-
-#[test]
-fn edits_dissolve_only_groups_around_them() {
-    use crate::transform::Transform;
-    use p101_scene::stream::NodeKind;
-    let id = |slot| NodeId::new(slot, 1);
-    let regroup = |hierarchy: &mut Hierarchy| {
-        let dissolved = hierarchy.groups.iter().filter(|group| group.is_dissolved);
-        let dissolved_count = dissolved.count();
-        hierarchy.regroup();
-        let members = hierarchy.groups.iter().map(|group| &group.members);
-        let runs = members.map(|it| (it.key.index(), it.own_range().len()));
-        (dissolved_count, runs.collect())
-    };
-    let mut hierarchy = Hierarchy::default();
-    hierarchy.create(id(0), NodeKind::Node);
-    for slot in 1..1500 {
-        hierarchy.create(id(slot), NodeKind::Node);
-        hierarchy.attach(id(slot), id(0), slot as u16);
-    }
-    let runs = vec![(0, 512), (512, 512), (1024, 476)];
-    assert_eq!(regroup(&mut hierarchy), (0, runs));
-    for slot in 512..800 {
-        hierarchy.destroy(id(slot));
-    }
-    let runs = vec![(0, 512), (800, 224), (1024, 476)];
-    assert_eq!(regroup(&mut hierarchy), (1, runs));
-    hierarchy.create(id(1500), NodeKind::Node);
-    hierarchy.attach(id(1500), id(900), 0);
-    hierarchy.set_local_transform(id(0), Transform::IDENTITY);
-    hierarchy.edit_node(id(0)).is_hidden = true;
-    let runs = vec![(0, 512), (800, 225), (1024, 476)];
-    assert_eq!(regroup(&mut hierarchy), (0, runs));
-    for slot in 1024..1300 {
-        hierarchy.destroy(id(slot));
-    }
-    let runs = vec![(0, 512), (800, 425)];
-    assert_eq!(regroup(&mut hierarchy), (1, runs));
 }

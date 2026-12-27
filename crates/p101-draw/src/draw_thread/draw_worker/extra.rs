@@ -2,10 +2,13 @@ use super::{
     CommandBuffer, DrawError, DrawWorker, FEATURE, LastFrame, SplitPlan, prediction::Prediction,
 };
 use crate::present_counts;
-use std::{mem::take, sync::atomic::Ordering::SeqCst, time::Instant};
+use std::{
+    mem::take,
+    sync::atomic::Ordering::SeqCst,
+    time::{Duration, Instant},
+};
 
 impl DrawWorker {
-    /// Shows the last frame again at each refresh, moved on to it, until the game's next frame comes.
     pub(super) fn show_extra_frames(&mut self) -> Result<(), DrawError> {
         let last_frame = take(&mut self.last_frame);
         let result = self.repeat_until_next(&last_frame);
@@ -28,14 +31,12 @@ impl DrawWorker {
     }
 
     fn present_extra_frame(&mut self) -> Result<(), DrawError> {
-        self.fence.end_frame()?;
+        self.finish_picture(Duration::ZERO)?;
         self.present_on_time()?;
         present_counts::EXTRA.fetch_add(1, SeqCst);
         Ok(())
     }
 
-    /// Draws the last frame once more, moved on to its refresh. Returns `None` if that cannot be, or if the
-    /// game's next frame or the end of the loop came first.
     fn draw_extra_frame(&mut self, last_frame: &LastFrame) -> Option<()> {
         let LastFrame { commands, plan } = last_frame;
         let plan = plan.as_ref()?;
@@ -48,9 +49,7 @@ impl DrawWorker {
         self.play_extra_frame(commands, &prediction)
     }
 
-    /// Plays the last frame again as this prediction, or returns `None` if a device call fails. All its
-    /// writes into buffers are played again in order, discards too.
-    pub(super) fn play_extra_frame(
+    fn play_extra_frame(
         &mut self,
         commands: &CommandBuffer,
         prediction: &Prediction,
@@ -76,10 +75,9 @@ impl DrawWorker {
         Some(())
     }
 
-    /// Leaves the device as the game's frame did, with the last write into each buffer.
     fn undo_extra_frame(&mut self, commands: &CommandBuffer) {
         self.start_over();
-        self.interleaver.skip(commands.commands());
+        self.interleaver.skip(commands.commands(), None);
         self.interleaver.restore_game_state();
     }
 }

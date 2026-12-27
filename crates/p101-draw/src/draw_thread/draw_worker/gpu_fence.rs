@@ -1,8 +1,8 @@
-use super::{DrawError, pause::pause};
+use super::{DrawError, SPIN};
 use crate::{SharedDevice, device::SharedObject};
 use std::{
-    mem::swap,
     ptr::null_mut,
+    thread,
     time::{Duration, Instant},
 };
 use windows::{
@@ -15,58 +15,74 @@ use windows::{
     core::{Interface, Result},
 };
 
-/// Event queries by which the draw thread waits until the GPU has finished a frame.
-///
-/// It does so before `Present`, which would otherwise wait itself, with the device's lock held. The
-/// game's thread needs that lock for each call that goes straight to Direct3D.
-///
-/// On the Deck it waits for the frame before instead. The GPU then draws one frame while the draw thread prepares the
-/// next, so the times of both do not add up. DXVK's `Present` waits only for older frames than that.
 pub(super) struct GpuFence {
-    newest: SharedObject<IDirect3DQuery9>,
-    /// The query of the frame before, on the Deck.
-    previous: Option<SharedObject<IDirect3DQuery9>>,
+    query: SharedObject<IDirect3DQuery9>,
+    issued_at: Option<Instant>,
+    last_gpu_time: Option<Duration>,
 }
 
 impl GpuFence {
     const TIMEOUT: Duration = Duration::from_secs(1);
 
     pub fn new(device: &SharedDevice) -> Result<Self> {
-        let new_query = || -> Result<_> {
-            let query = unsafe { device.CreateQuery(D3DQUERYTYPE_EVENT) }?;
-            Ok(device.share(query))
-        };
+        let query = unsafe { device.CreateQuery(D3DQUERYTYPE_EVENT) }?;
         Ok(Self {
-            newest: new_query()?,
-            previous: cfg!(feature = "deck").then(new_query).transpose()?,
+            query: device.share(query),
+            issued_at: None,
+            last_gpu_time: None,
         })
     }
 
-    /// Each call asks for a flush. DXVK may ignore the first one, while the GPU is still busy with earlier frames, and
-    /// would never submit the frame if no other call asked again. If everything is submitted, a flush does nothing.
-    fn is_pending(query: &IDirect3DQuery9) -> Result<bool> {
-        let get_data = Interface::vtable(query).GetData;
-        match unsafe { get_data(query.as_raw(), null_mut(), 0, D3DGETDATA_FLUSH) } {
+    fn is_pending(&self) -> Result<bool> {
+        let get_data = Interface::vtable(&*self.query).GetData;
+        match unsafe { get_data(self.query.as_raw(), null_mut(), 0, D3DGETDATA_FLUSH) } {
             S_OK => Ok(false),
             S_FALSE => Ok(true),
             error => Err(error.into()),
         }
     }
 
-    /// Ends a frame. Waits until the GPU has done all that was issued so far, or on the Deck all that was at the call
-    /// before.
-    pub fn end_frame(&mut self) -> std::result::Result<(), DrawError> {
-        if let Some(previous) = &mut self.previous {
-            swap(&mut self.newest, previous);
+    /// Returns the time the GPU finished the picture, or a guess if `can_start_next` ends the wait.
+    pub fn wait(
+        &mut self,
+        can_sleep: bool,
+        can_start_next: impl FnMut(Duration) -> bool,
+    ) -> std::result::Result<Instant, DrawError> {
+        if let Some(issued_at) = self.issued_at.take() {
+            self.wait_since(issued_at, can_sleep, |_| false)?;
         }
-        unsafe { self.newest.Issue(D3DISSUE_END) }?;
-        let start = Instant::now();
-        while Self::is_pending(self.previous.as_ref().unwrap_or(&self.newest))? {
-            if start.elapsed() > Self::TIMEOUT {
+        unsafe { self.query.Issue(D3DISSUE_END) }?;
+        self.wait_since(Instant::now(), can_sleep, can_start_next)
+    }
+
+    fn wait_since(
+        &mut self,
+        issued_at: Instant,
+        can_sleep: bool,
+        mut can_start_next: impl FnMut(Duration) -> bool,
+    ) -> std::result::Result<Instant, DrawError> {
+        while self.is_pending()? {
+            let now = Instant::now();
+            if now - issued_at > Self::TIMEOUT {
                 return Err(DrawError::GpuTimeout);
             }
-            pause(Self::TIMEOUT);
+            let left = self
+                .last_gpu_time
+                .map(|time| (issued_at + time).saturating_duration_since(now));
+            if let Some(left) = left
+                && can_start_next(left)
+            {
+                self.issued_at = Some(issued_at);
+                return Ok(now + left);
+            }
+            if can_sleep && left > Some(SPIN) {
+                thread::sleep(Duration::from_micros(500));
+            } else {
+                thread::yield_now();
+            }
         }
-        Ok(())
+        let end = Instant::now();
+        self.last_gpu_time = Some(end - issued_at);
+        Ok(end)
     }
 }

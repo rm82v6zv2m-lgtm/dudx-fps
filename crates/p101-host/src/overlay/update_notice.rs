@@ -1,114 +1,82 @@
 use super::{
-    IS_DECK, Overlay,
+    Overlay,
     canvas::{Canvas, CanvasStyle},
     game_window::GameWindow,
-    movable_window::MovableWindow,
+    layered_window::LayeredWindow,
+    message_hook::MouseEvent,
     placement::Placement,
-    reattachment::Reattachment,
 };
 use glam::Vec2;
-use p101_hooks::Session;
+use p101_draw::{SHOWS_NOTICE_IN_GAME, SpriteSlot};
+use p101_hooks::{LoadedModule, Session};
 use std::{
-    io,
-    path::PathBuf,
+    sync::atomic::Ordering::Relaxed,
     thread,
     time::{Duration, Instant},
 };
-use windows::core::Result;
+use windows::{
+    Win32::Graphics::Gdi::{FW_DONTCARE, SetTextAlign, TA_BASELINE, TA_CENTER, TA_UPDATECP},
+    core::Result,
+};
 
-/// Tells the player that performance_101 is off because it does not fit this version of the game.
-///
-/// It shows when everything else is shut down already, so its thread belongs to no session and ends by itself.
-pub struct UpdateNotice {
-    window: MovableWindow,
-    /// How long the notice was visible so far.
-    shown: Duration,
-    /// The last update, if the notice is visible.
-    last_update: Option<Instant>,
-}
+pub struct UpdateNotice;
 
 impl UpdateNotice {
-    pub const STYLE: CanvasStyle = CanvasStyle {
+    const STYLE: CanvasStyle = CanvasStyle {
         is_animated: false,
-        size: Vec2::new(480.0, 64.0),
-        font: "Arial",
-        text_size: 20.0,
+        size: Vec2::new(440.0, 46.0),
+        font: "Segoe UI",
+        font_weight: FW_DONTCARE,
+        slot: SpriteSlot::Notice,
+        text_size: 16.0,
         letter_spacing: 0.0,
     };
-    /// How long the notice is shown. Time in which another window is in front does not count.
-    pub const TIME: Duration = Duration::from_secs(20);
-
-    const LINES: [&str; 2] = [
-        "DUDX FPS is off: mod update required",
-        "This game version needs a new version of the mod",
-    ];
     const OPACITY: u8 = 235;
+    const UPDATE_PERIOD: Duration = Duration::from_millis(15);
+    const VISIBLE_TIME: Duration = Duration::from_secs(30);
 
-    /// Starts the thread that waits for the game's window and shows the notice.
-    pub fn start() -> io::Result<()> {
-        Session::thread("update notice").spawn(Self::run).map(drop)
+    pub fn show_during_shutdown(session: &mut Session) {
+        SHOWS_NOTICE_IN_GAME.store(LoadedModule::is_wine(), Relaxed);
+        session.on_shutdown(|| SHOWS_NOTICE_IN_GAME.store(false, Relaxed));
+        session.on_shutdown(|| {
+            while let Err(error) = Self::show() {
+                tracing::warn!("update notice hidden for a minute: {error}");
+                thread::sleep(Overlay::PAUSE_AFTER_ERROR);
+            }
+        });
     }
 
-    fn run() {
-        let mut reattachment = Reattachment::default();
-        let mut notice = None;
-        loop {
-            thread::sleep(Overlay::UPDATE_PERIOD);
+    fn show() -> Result<()> {
+        let mut window = LayeredWindow::new(&Self::STYLE)?;
+        let mut visible_time = Duration::ZERO;
+        while visible_time < Self::VISIBLE_TIME {
+            let start = Instant::now();
+            thread::sleep(Self::UPDATE_PERIOD);
+            while MouseEvent::next(window.handle()).is_some() {}
             let Some(game_window) = GameWindow::in_foreground() else {
-                notice.as_mut().map(Self::hide);
+                window.hide();
                 continue;
             };
-            let now = Instant::now();
-            if IS_DECK && reattachment.needs_hidden(&game_window, now) {
-                notice.as_mut().map(Self::hide);
-                continue;
-            }
-            let shown = match &mut notice {
-                Some(notice) => Self::update(notice, &game_window, now),
-                None => Self::new().and_then(|new| notice.insert(new).update(&game_window, now)),
-            };
-            if !shown.unwrap_or(false) {
-                return;
+            window.set_scale(game_window.scale)?;
+            let corner = Placement::TOP_CENTER.corner(&game_window, window.size());
+            window.show(&game_window, corner, Self::draw)?;
+            if window.is_visible() {
+                visible_time += start.elapsed();
             }
         }
+        Ok(())
     }
 
-    pub fn new() -> Result<Self> {
-        let window = MovableWindow::new(&Self::STYLE, PathBuf::new(), Placement::TOP_CENTER)?;
-        Ok(Self {
-            window,
-            shown: Duration::ZERO,
-            last_update: None,
-        })
-    }
-
-    pub fn hide(&mut self) {
-        self.last_update = None;
-        self.window.hide();
-    }
-
-    /// Shows the notice over the game. Returns whether its time is not over yet.
-    pub fn update(&mut self, game_window: &GameWindow, now: Instant) -> Result<bool> {
-        if let Some(last) = self.last_update.replace(now) {
-            self.shown += now - last;
-        }
-        if self.shown >= Self::TIME {
-            self.hide();
-            return Ok(false);
-        }
-        self.window.update(game_window, Self::draw)?;
-        Ok(true)
-    }
-
-    pub fn draw(canvas: &mut Canvas) {
-        for (line, baseline) in Self::LINES.into_iter().zip([26.0, 52.0]) {
-            canvas.move_to(Vec2::new(12.0, baseline));
+    fn draw(canvas: &mut Canvas) {
+        let address = env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://");
+        let lines = [
+            "DUDX FPS needs an update",
+            &format!("Get the latest version: {address}"),
+        ];
+        unsafe { SetTextAlign(canvas.dc(), TA_BASELINE | TA_CENTER | TA_UPDATECP) };
+        for (line, baseline) in lines.into_iter().zip([17.0, 39.0]) {
+            canvas.move_to(Vec2::new(Self::STYLE.size.x / 2.0, baseline));
             canvas.draw_text(line, Self::OPACITY);
         }
-    }
-
-    #[cfg(test)]
-    pub fn window(&self) -> &MovableWindow {
-        &self.window
     }
 }
