@@ -64,9 +64,9 @@ The "DUDX FPS" watermark can be dragged and changed in size the same way.
 
 ## This fork: small changes for the Steam Deck
 
-This is a modified copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps), changed in December 2026. The current version of this fork is **8**. All credit goes to the developer of the mod. They are not responsible for this version, so please do not report its problems to them. For a normal PC, take the [original](https://github.com/41Baloo/dudx-fps/releases/latest).
+This is a modified copy of [DUDX FPS by 41Baloo](https://github.com/41Baloo/dudx-fps), changed in December 2026. The current version of this fork is **v0.1.1-deck**: the number is the version of the original, and `-deck` marks this fork. All credit goes to the developer of the mod. They are not responsible for this version, so please do not report its problems to them. For a normal PC, take the [original](https://github.com/41Baloo/dudx-fps/releases/latest).
 
-Version 8 starts anew from the original: release v0.1.1 and the fix for running characters that came after it (commit `2d168e2`). The earlier changes of this fork are gone, because the original now has its own solutions for nearly all of them. Only three things differ:
+It starts anew from the original: release v0.1.1 and the fix for running characters that came after it (commit `2d168e2`). Up to version 7, this fork had its own numbers. The earlier changes of this fork are gone, because the original now has its own solutions for nearly all of them. Only three things differ:
 
 - **The frame limit is on from the start.** In the original you turn it on with a right-click on the overlay. A right-click still turns it off and on, and your choice is remembered. In a simulation of a 90 Hz screen, it also kept to system limits of 60, 45 and 40 frames a second, without making frames that nobody sees.
 - **The frame rates start hidden**, because SteamOS has its own display. F9 shows them, and your choice is remembered.
